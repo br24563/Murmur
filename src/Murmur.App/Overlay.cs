@@ -1,0 +1,264 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using static Murmur.App.Native;
+
+namespace Murmur.App;
+
+internal static class Look
+{
+    public static readonly Brush Ink = Frozen(Color.FromRgb(0xF2, 0xF2, 0xF2));
+    public static readonly Brush Soft = Frozen(Color.FromRgb(0xA8, 0xA8, 0xA8));
+    public static readonly Brush Panel = Frozen(Color.FromArgb(0xEE, 0x16, 0x16, 0x18));
+    public static readonly Brush Ground = Frozen(Color.FromRgb(0x16, 0x16, 0x18));
+    public static readonly Brush Card = Frozen(Color.FromRgb(0x1F, 0x1F, 0x23));
+    public static readonly Brush Line = Frozen(Color.FromRgb(0x2E, 0x2E, 0x34));
+    public static readonly Brush Accent = Frozen(Color.FromRgb(0x7C, 0x9C, 0xFF));
+    public static readonly Brush Good = Frozen(Color.FromRgb(0x6F, 0xCF, 0x97));
+    public static readonly Brush Warn = Frozen(Color.FromRgb(0xF0, 0xB4, 0x6A));
+    public static readonly FontFamily Font = new("Segoe UI Variable Text, Segoe UI");
+
+    private static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
+    /// <summary>
+    /// Only the pill is left out of screenshots and screen recordings, so the AI and recordings never see it. Settings and the
+    /// typed box stay visible, so the owner can share them when asking for help. A refusal (older Windows) changes nothing.
+    /// </summary>
+    public static void Protect(Window w)
+    {
+        var hwnd = new WindowInteropHelper(w).Handle;
+        if (hwnd != 0) _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    }
+
+    private const string StylesXaml = """
+        <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Style TargetType="Button">
+            <Setter Property="Foreground" Value="#F2F2F2"/>
+            <Setter Property="Background" Value="#2A2A2E"/>
+            <Setter Property="BorderBrush" Value="#3A3A40"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                  <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#38383E"/></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="b" Property="Background" Value="#44444A"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#7C9CFF"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ResourceDictionary>
+        """;
+
+    private static ResourceDictionary? styles;
+    private static bool stylesFailed;
+
+    /// <summary>The dark button and chip styles. A parse failure is logged once and leaves the default look.</summary>
+    public static ResourceDictionary? Styles()
+    {
+        if (styles is not null || stylesFailed) return styles;
+        try { styles = (ResourceDictionary)XamlReader.Parse(StylesXaml); }
+        catch (Exception e) { stylesFailed = true; Log("styles", e); }
+        return styles;
+    }
+
+    /// <summary>The pill's colours for a normal window: dark ground, light text, a dark title bar.</summary>
+    public static void Dark(Window w)
+    {
+        w.Background = Ground;
+        w.Foreground = Ink;
+        w.FontFamily = Font;
+        w.FontSize = 13;
+        if (Styles() is { } s) w.Resources.MergedDictionaries.Add(s);
+        w.SourceInitialized += (_, _) =>
+        {
+            try { DarkTitle(new WindowInteropHelper(w).Handle); } catch (Exception e) { Log("dark title", e); }
+        };
+    }
+}
+
+/// <summary>
+/// The pill at the bottom centre: listening, thinking, the current step, the result. One fixed window spans the bottom of the
+/// work area, so a new text never resizes or moves it; the pill sits centred inside. It never takes focus. It lets clicks
+/// through, except on Yes and No while it asks (the clear part around the pill always lets clicks through).
+/// </summary>
+internal sealed class Overlay : Window
+{
+    private const double StripDip = 170;
+    private readonly TextBlock text = new() { Foreground = Look.Ink, FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxWidth = 560, VerticalAlignment = VerticalAlignment.Center, FontFamily = Look.Font };
+    private readonly Ellipse dot = new() { Width = 9, Height = 9, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 0, 0, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
+    private nint hwnd;
+    private bool clickable;
+    /// <summary>The monitor's work area and DPI while a request runs, so the pill does not jump between screens mid-job.</summary>
+    private (RECT Work, uint Dpi)? locked;
+    private (RECT Work, uint Dpi)? last;
+
+    public event Action<bool>? Answered;
+
+    public Overlay()
+    {
+        WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
+        ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Manual;
+        Width = 10; Height = 10; Left = -32000; Top = -32000;
+        Title = "Murmur";
+        if (Look.Styles() is { } s) Resources.MergedDictionaries.Add(s);
+        Button Make(string label, bool yes)
+        {
+            var b = new Button { Content = label, Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(6, 0, 0, 0), Focusable = false };
+            b.Click += (_, _) => Answered?.Invoke(yes);
+            return b;
+        }
+        buttons.Children.Add(Make("Yes", true));
+        buttons.Children.Add(Make("No", false));
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(dot); row.Children.Add(text); row.Children.Add(buttons);
+        var pill = new Border
+        {
+            Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 10, 18, 10), Child = row,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 24), MaxWidth = 720,
+        };
+        Content = new Grid { Background = Brushes.Transparent, Children = { pill } };
+        SourceInitialized += (_, _) =>
+        {
+            hwnd = new WindowInteropHelper(this).Handle;
+            Restyle(false);
+            Look.Protect(this);
+            HwndSource.FromHwnd(hwnd)?.AddHook(OnMessage);
+        };
+    }
+
+    /// <summary>WPF resizes the window itself when it moves to a screen with another scale. Put it back afterwards.</summary>
+    private nint OnMessage(nint h, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == WM_DPICHANGED) Dispatcher.BeginInvoke(() => { if (last is { } a) Place(a, true); });
+        return 0;
+    }
+
+    /// <summary>Click-through unless it asks a question. Never activates, never shows in Alt+Tab.</summary>
+    private void Restyle(bool click)
+    {
+        clickable = click;
+        if (hwnd == 0) return;
+        var ex = (long)GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        ex = click ? ex & ~WS_EX_TRANSPARENT : ex | WS_EX_TRANSPARENT;
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)ex);
+    }
+
+    /// <summary>The screen of the app being worked on: the front app, else the last app, else the one under the pointer.</summary>
+    private static (RECT Work, uint Dpi) AreaFor(Controller e)
+    {
+        var target = GetForegroundWindow();
+        if (target == 0 || Pid(target) == Environment.ProcessId || Front.IsShell(target)) target = e.LastApp;
+        nint mon;
+        if (target != 0 && IsWindow(target)) mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+        else { GetCursorPos(out var p); mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); }
+        var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
+        var work = GetMonitorInfoW(mon, ref info) ? info.rcWork : new RECT { Right = 1280, Bottom = 800 };
+        uint dpi = 96;
+        try { if (GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, out var x, out _) == 0 && x > 0) dpi = x; } catch (Exception ex) { Log("dpi", ex); }
+        return (work, dpi);
+    }
+
+    /// <summary>Across the bottom of the work area, above the taskbar. Physical pixels, so every monitor scale works.</summary>
+    private void Place((RECT Work, uint Dpi) area, bool force = false)
+    {
+        if (hwnd == 0) return;
+        last = area;
+        var w = area.Work;
+        var height = (int)Math.Ceiling(StripDip * area.Dpi / 96.0);
+        int x = w.Left, y = w.Bottom - height, width = w.Right - w.Left;
+        var me = Rect(hwnd);
+        if (!force && me.Left == x && me.Top == y && me.Right - me.Left == width && me.Bottom - me.Top == height)
+        {
+            // Same place: only make sure it is still above other top-most windows.
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return;
+        }
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
+    }
+
+    public void Show(Controller e)
+    {
+        if (!e.Visible)
+        {
+            Hide();
+            if (!e.Running) locked = null;
+            return;
+        }
+        text.Text = e.Status;
+        dot.Fill = e.Listening ? Brushes.IndianRed : e.Bad ? Look.Warn : e.Running ? Look.Accent : Look.Good;
+        var asking = e.Question is not null && !e.Listening;
+        buttons.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
+        if (hwnd == 0) new WindowInteropHelper(this).EnsureHandle();
+        if (asking != clickable) Restyle(asking);
+        (RECT, uint) area;
+        if (e.Running && locked is { } l) area = l;
+        else
+        {
+            area = AreaFor(e);
+            locked = e.Running ? area : null;
+        }
+        Place(area);
+        if (!IsVisible) Show();
+    }
+}
+
+/// <summary>The typed request box (the typed-box hotkey or the tray). It hands the request back to the app that was in front.</summary>
+internal sealed class AskBox : Window
+{
+    private readonly TextBox box = new() { FontSize = 16, Padding = new Thickness(8), BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Ink, FontFamily = Look.Font };
+    private readonly TextBlock hint = new() { Foreground = Look.Soft, FontSize = 12, Margin = new Thickness(8, 0, 8, 6), FontFamily = Look.Font };
+    private nint target;
+
+    /// <summary>The words and the app that was in front when the box opened.</summary>
+    public event Action<string, nint>? Sent;
+
+    public AskBox()
+    {
+        WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
+        ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize; Width = 620; SizeToContent = SizeToContent.Height;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen; Title = "Type a request";
+        hint.Text = "Type a request, then press Enter. Esc closes.";
+        var stack = new StackPanel();
+        stack.Children.Add(box); stack.Children.Add(hint);
+        Content = new Border { Background = Look.Panel, CornerRadius = new CornerRadius(14), Padding = new Thickness(10), Child = stack };
+        Deactivated += (_, _) => Hide();
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { Hide(); e.Handled = true; }
+            else if (e.Key == Key.Enter && box.Text.Trim().Length > 0)
+            {
+                var t = box.Text.Trim();
+                box.Clear();
+                e.Handled = true;
+                Sent?.Invoke(t, target);
+            }
+        };
+    }
+
+    /// <summary>Opens in front with the cursor in the box. <paramref name="app"/> is the app the request is for.</summary>
+    public void Open(nint app)
+    {
+        target = app;
+        Show();
+        Activate();
+        var me = new WindowInteropHelper(this).Handle;
+        if (!IsActive && me != 0) Raise(me);
+        box.Focus();
+        Keyboard.Focus(box);
+    }
+}

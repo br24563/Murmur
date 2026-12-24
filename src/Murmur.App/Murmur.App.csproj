@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <!-- Only for the tray icon. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Lets Linux and Mac compile it. It only runs on Windows. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Murmur.ico</ApplicationIcon>
+    <AssemblyName>Murmur</AssemblyName>
+    <Version>0.1.0</Version>
+    <StartupObject>Murmur.App.Program</StartupObject>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WPF and WinForms share type names. WPF wins; WinForms is named in full where it is used. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="Murmur.Core" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+    <!-- NVIDIA Parakeet, the speech recognizer. -->
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <!-- Unpacks the speech model, a .tar.bz2. -->
+    <PackageReference Include="SharpCompress" Version="1.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Murmur.ico" LogicalName="Murmur.ico" />
+    <None Include="../../NOTICES.md;../../licenses/*" CopyToOutputDirectory="PreserveNewest" LinkBase="licenses" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Murmur.Core/Murmur.Core.csproj" />
+  </ItemGroup>
+</Project>

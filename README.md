@@ -1,0 +1,41 @@
+# Murmur
+
+Hold a key, say what you want, let go. Murmur does it in the apps on your Windows PC, using Claude, ChatGPT or Gemini.
+
+> **Early version.** It uses your real mouse and keyboard and can make mistakes. Watch it, and start with harmless things.
+
+## Get it
+1. Open the latest green run under [Actions](../../actions), and download **Murmur-win-x64** at the bottom. You need to be signed in to GitHub.
+2. Unpack it anywhere and run `Murmur.exe`. Windows may warn that it does not know the app, because it is not signed.
+3. Settings open. Press **Set up speech** (one download, 482 MB) and pick an AI.
+
+Needs Windows 10 (2004) or 11.
+
+| AI | What you need |
+|---|---|
+| Claude | [Claude Code](https://code.claude.com), signed in with your plan: `claude auth login` |
+| ChatGPT | Codex 0.179 or 0.180, signed in with ChatGPT: `codex login` |
+| Gemini | A [Google API key](https://aistudio.google.com/apikey). Google bills you; a Gemini subscription does not count |
+
+## Use it
+- **Talk:** hold right Ctrl (you can change it), speak, let go. "Open Notepad", "scroll down", "reply to Anna that I'm late". English for now.
+- **Stop:** press any key, click, or move the mouse firmly. Holding the talk key also stops it.
+- **Yes or No:** sending, paying, deleting, running commands and pressing Enter in most places wait for your click on Yes. This cannot be turned off. It goes by the names of buttons, so an oddly named one can slip through.
+- **Follow up:** "no, the other one" works. It remembers the last six requests until you quit.
+- **Type instead:** right-click the icon by the clock, then "Type a request".
+
+It cannot use apps that run as administrator, and it cannot see pictures, only named buttons and text.
+
+## What leaves your PC
+Simple commands such as "scroll down" need no AI. For the rest, the AI you chose gets your words, recent requests, the names of your installed apps, the names of buttons and fields on screen, and the window's text when a request needs reading. Your voice stays on this PC. Murmur itself collects nothing. A log of errors, never your words, is in `%LOCALAPPDATA%\Murmur\logs`.
+
+With Claude, one very small request goes out when Murmur starts, so the first real one is quick. It counts toward your plan.
+
+## For developers
+```
+dotnet build src/Murmur.App
+dotnet test tests/Murmur.Core.Tests
+```
+Both work on Windows, Linux and Mac with the .NET 10 SDK; the app only runs on Windows. `Murmur.exe --check out` drives real Notepad with scripted answers and writes what happened. See [docs/DESIGN.md](docs/DESIGN.md).
+
+Murmur contains code from OsmoDive and four other MIT projects. See [NOTICES.md](NOTICES.md).
