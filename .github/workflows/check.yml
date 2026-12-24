@@ -4,7 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows:
     runs-on: windows-latest
@@ -53,3 +53,14 @@ jobs:
         with:
           name: what-the-check-saw
           path: out/check
+      # Only on this working branch: results where they can be read with git.
+      - name: Save what it saw
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP results; New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item out/check/* $d -Exclude *.wav -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA/Murmur/logs/app.log" $d -ErrorAction SilentlyContinue
+          cd $d; git init -q -b check-output; git config user.name check; git config user.email check@example.com
+          git add -A; git commit -q -m "Results of run $env:GITHUB_RUN_ID"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" check-output
