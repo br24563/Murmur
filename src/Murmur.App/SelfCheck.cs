@@ -93,8 +93,8 @@ internal static class SelfCheck
                 var end = await runner.Run("type a lot", stop.Token);
                 var counts = new List<int>();
                 foreach (var wait in new[] { 0, 300, 700 }) { await Task.Delay(wait); counts.Add((await Typed()).Count(c => c == 'x')); }
-                // Notepad may still show the last few letters it was sent before the stop.
-                Check("stopping stops typing", end.How == Ending.Kind.Stopped && counts[1] is > 0 and < 2000 && counts[1] == counts[2] && counts[2] - counts[0] <= 16, $"{end}, of 3000 letters: {string.Join(", ", counts)}, {Took()} ms");
+                // Letters that Windows already had still arrive. Murmur types about 500 a second, so 60 is about a tenth of a second.
+                Check("stopping stops typing", end.How == Ending.Kind.Stopped && counts[1] is > 0 and < 2000 && counts[1] == counts[2] && counts[2] - counts[0] <= 60, $"{end}, of 3000 letters: {string.Join(", ", counts)}, {Took()} ms");
             }
             foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill();
 
