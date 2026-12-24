@@ -22,6 +22,7 @@ internal sealed class SettingsWindow : Window
         this.app = app;
         Title = "Murmur"; Width = 540; Height = 760; MinWidth = 420; MinHeight = 400;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        MaxHeight = SystemParameters.WorkArea.Height - 20; Height = Math.Min(Height, MaxHeight);
         Look.Dark(this);
         var page = new StackPanel { Margin = new(22) };
         page.Children.Add(trouble);
