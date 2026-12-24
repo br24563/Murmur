@@ -302,6 +302,10 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         box?.Open(front != 0 && Pid(front) != Environment.ProcessId && !Front.IsShell(front) ? front : LastApp);
     }
 
+    // ---- for the self-check ----
+    internal void UseForCheck(IBrain ai) { runner = new Runner(Hands, ai, ai); problem = null; }
+    internal PointD? YesAt => Question is null ? null : bar?.YesAt;
+
     public void RemoveTray() { tray?.Dispose(); tray = null; }
 
     public void Dispose()
