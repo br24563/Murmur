@@ -24,8 +24,17 @@ internal static class SelfCheck
         public void Stop() { }
     }
 
+    /// <summary>The bar shows in pictures only while this is on.</summary>
+    public static bool Runs { get; private set; }
+
+    // Input without Murmur's mark, so it counts as the owner's.
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, nuint extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+
     public static async Task<int> Run(string folder)
     {
+        Runs = true;
         Directory.CreateDirectory(folder);
         var log = new List<string>(); var failed = 0;
         void Check(string what, bool ok, string detail) { if (!ok) failed++; log.Add($"{(ok ? "PASS" : "FAIL")}  {what}: {detail}"); File.WriteAllLines(Path.Combine(folder, "check.txt"), log); }
@@ -82,9 +91,10 @@ internal static class SelfCheck
                 var runner = new Runner(hands, new Script(["type \"" + new string('x', 3000) + "\"", "done"]), new Script());
                 stop.CancelAfter(1200);
                 var end = await runner.Run("type a lot", stop.Token);
-                var count = (await Typed()).Count(c => c == 'x');
-                await Task.Delay(500);
-                Check("stopping stops typing", end.How == Ending.Kind.Stopped && count is > 0 and < 3000 && (await Typed()).Count(c => c == 'x') == count, $"{end}, {count} of 3000 typed, {Took()} ms");
+                var counts = new List<int>();
+                foreach (var wait in new[] { 0, 300, 700 }) { await Task.Delay(wait); counts.Add((await Typed()).Count(c => c == 'x')); }
+                // Notepad may still show the last few letters it was sent before the stop.
+                Check("stopping stops typing", end.How == Ending.Kind.Stopped && counts[1] is > 0 and < 2000 && counts[1] == counts[2] && counts[2] - counts[0] <= 16, $"{end}, of 3000 letters: {string.Join(", ", counts)}, {Took()} ms");
             }
             foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill();
 
@@ -105,15 +115,43 @@ internal static class SelfCheck
         }
         catch (Exception e) { Check("no surprises", false, e.ToString()); }
 
-        // The windows draw without an error. They are shown for the pictures.
+        // The app itself: the bar, the Yes button, the talk key and stopping with the mouse.
         try
         {
+            using var hands = new WinHands { Apps = await Apps.LoadAsync() };
+            await hands.Open(hands.Find("Notepad")!, CancellationToken.None);
             var app = new Controller(Application.Current.Dispatcher);
-            app.OpenSettings(); await Task.Delay(2500); Shot("settings");
+            app.Start(); await Task.Delay(6000);
+            Shot("settings");
+            foreach (Window w in Application.Current.Windows) if (w is SettingsWindow) { w.Close(); break; }
+            async Task<bool> Until(Func<bool> done, int ms) { var c = Stopwatch.StartNew(); while (c.ElapsedMilliseconds < ms) { if (done()) return true; await Task.Delay(20); } return done(); }
+
+            app.UseForCheck(new Script(["type \"dear Anna\"", "key return", "type \"bye\"", "done"]));
+            app.Handle("write to Anna");
+            var asked = await Until(() => app.YesAt is not null, 8000); await Task.Delay(400); Shot("question");
+            var text = app.Question;
+            if (app.YesAt is { } at) { SetCursorPos((int)at.X, (int)at.Y); mouse_event(0x2, 0, 0, 0, 0); mouse_event(0x4, 0, 0, 0, 0); }
+            var went = await Until(() => app.Status == "Done", 8000);
+            var fields = string.Join("|", (await hands.Fields(CancellationToken.None)).Select(f => f.Text)).ReplaceLineEndings("⏎");
+            Check("a click on Yes lets it go on", asked && went && fields.Contains("dear Anna⏎bye"), $"asked \"{text}\", then \"{app.Status}\", field \"{fields}\"");
+
+            app.UseForCheck(new Script(["type \"" + new string('y', 3000) + "\"", "done"]));
+            app.Handle("type a lot"); await Task.Delay(1800);
+            var running = app.Running;
+            for (var n = 0; n < 12; n++) { mouse_event(0x1, 25, 6, 0, 0); await Task.Delay(15); }
+            var stopped = await Until(() => !app.Running, 1500);
+            Check("a firm mouse move stops it", running && stopped, $"running {running}, stopped {stopped}, says \"{app.Status}\"");
+
+            await Task.Delay(500);
+            keybd_event(0xA3, 0, 1, 0); await Task.Delay(700);
+            var (heard, said) = (app.Listening, app.Status);
+            Shot("talking");
+            keybd_event(0xA3, 0, 3, 0); await Task.Delay(1500);
+            Check("the talk key works", heard || said.Contains("microphone") || said.Contains("Speech is not set up"), $"listening {heard}, said \"{said}\", after letting go \"{app.Status}\"");
             app.Dispose();
-            Check("settings open", true, "see settings.png");
         }
-        catch (Exception e) { Check("settings open", false, e.ToString()); }
+        catch (Exception e) { Check("the app itself", false, e.ToString()); }
+        foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill();
         if (File.Exists(AppLog.FilePath)) File.Copy(AppLog.FilePath, Path.Combine(folder, "app.log"), true);
         log.Add($"{failed} failed"); File.WriteAllLines(Path.Combine(folder, "check.txt"), log);
         return failed;

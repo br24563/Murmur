@@ -33,7 +33,7 @@ internal static class Look
     public static void Protect(Window w)
     {
         var hwnd = new WindowInteropHelper(w).Handle;
-        if (hwnd != 0) _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        if (hwnd != 0 && !SelfCheck.Runs) _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     }
 
     private const string StylesXaml = """
@@ -108,6 +108,9 @@ internal sealed class Overlay : Window
     private (RECT Work, uint Dpi)? last;
 
     public event Action<bool>? Answered;
+    private readonly Button yes;
+    /// <summary>The middle of the Yes button on the screen, for the self-check.</summary>
+    internal Murmur.Core.PointD YesAt { get { var p = yes.PointToScreen(new Point(yes.ActualWidth / 2, yes.ActualHeight / 2)); return new(p.X, p.Y); } }
 
     public Overlay()
     {
@@ -122,7 +125,8 @@ internal sealed class Overlay : Window
             b.Click += (_, _) => Answered?.Invoke(yes);
             return b;
         }
-        buttons.Children.Add(Make("Yes", true));
+        yes = Make("Yes", true);
+        buttons.Children.Add(yes);
         buttons.Children.Add(Make("No", false));
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(dot); row.Children.Add(text); row.Children.Add(buttons);

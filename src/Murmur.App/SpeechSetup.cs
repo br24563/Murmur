@@ -187,6 +187,12 @@ internal static class SpeechSetup
             case SpeechModels.Next.Fail: throw new HttpRequestException($"Speech model download answered {(int)response.StatusCode}.");
             case SpeechModels.Next.Restart: have = 0; break;
         }
+        // Another size than expected means another file. Say so now, not after the whole download.
+        if (response.Content.Headers.ContentLength is { } length && have + length != m.Size)
+        {
+            File.Delete(part);
+            throw new Halt(SpeechModels.Replaced);
+        }
         await using var output = new FileStream(part, have == 0 ? FileMode.Create : FileMode.Append, FileAccess.Write, FileShare.None, 1 << 20, true);
         await using var input = await response.Content.ReadAsStreamAsync(token);
         var buffer = new byte[1 << 20];
@@ -202,7 +208,7 @@ internal static class SpeechSetup
             if (read == 0) break;
             await output.WriteAsync(buffer.AsMemory(0, read), token);
             got += read;
-            if (got > m.Size) throw new Halt("The speech model download is larger than expected. Try again.");
+            if (got > m.Size) throw new Halt(SpeechModels.Replaced);
             if (got - lastShown >= m.Size / 400 || got == m.Size)
             {
                 lastShown = got;

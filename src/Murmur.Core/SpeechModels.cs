@@ -13,14 +13,17 @@ public sealed record SpeechModel(string Id, string Url, long Size, string Sha256
 /// <summary>The pinned models and the rules for installing them. No file or network calls, so they are tested anywhere.</summary>
 public static class SpeechModels
 {
+    public const string Replaced = "The speech download was replaced at its source since this Murmur was made, so I did not use it. Get the newest Murmur and try again.";
+
     /// <summary>
     /// NVIDIA Parakeet TDT 0.6B v2 (English), the official sherpa-onnx int8 export. Release "asr-models" of k2-fsa/sherpa-onnx.
-    /// Size and SHA-256 are the asset's own, from the GitHub release API (asset digest), read on 2026-12-19.
+    /// Size and SHA-256 were read from the file on 2026-12-24. The project replaces this file under the same name now and then,
+    /// so a new one needs a look, a new pin here and a new Murmur.
     /// </summary>
     public static readonly SpeechModel Parakeet = new(
         "parakeet-tdt-0.6b-v2-int8",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
-        482_440_461, "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714", true,
+        482_499_464, "a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc", true,
         "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         new[] { "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt" });
 
@@ -69,7 +72,7 @@ public static class SpeechModels
     /// <summary>Null when the download is whole and right, else the reason for the owner.</summary>
     public static string? Check(SpeechModel m, long size, string sha256Hex) =>
         size != m.Size ? $"The speech model download has the wrong size ({size} of {m.Size} bytes). Try again."
-        : !string.Equals(sha256Hex, m.Sha256, StringComparison.OrdinalIgnoreCase) ? "The speech model download was damaged. Try again."
+        : !string.Equals(sha256Hex, m.Sha256, StringComparison.OrdinalIgnoreCase) ? Replaced
         : null;
 
     /// <summary>
