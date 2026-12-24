@@ -1,0 +1,16 @@
+PASS  apps are found: 169 apps, 160 ms
+PASS  it opens Notepad without an AI: Ending { How = Done, Text =  }, in front notepad.exe, 343 ms
+PASS  it types: Ending { How = Done, Text =  }, field "hello from Murmur", 201 ms
+PASS  the AI is told what is on screen: App: Notepad | Targets: | 1 textarea Text Editor | 2 window button Minimize | 3 window button Maximize | 4 window button Close | 5 menu File | 6 menu Edit | 7 menu Format | 8 menu View | 9 menu Help | 10 menu System
+PASS  it reads the window: Ending { How = Done, Text = It says hello. }, text sent: True, 176 ms
+PASS  keys and typing together: Ending { How = Done, Text =  }, field "second text", 66 ms
+PASS  closing waits for a Yes, and No is respected: Ending { How = Failed, Text = Okay, I left that. }, asked Press alt+f4?, 16 ms
+PASS  a Yes goes through: Ending { How = Done, Text =  }, asked Press Return? It can send or submit. “second text”, field "second text⏎third", 82 ms
+PASS  stopping stops typing: Ending { How = Stopped, Text =  }, of 3000 letters: 697, 697, 697, 2271 ms
+PASS  the key store keeps and forgets: Windows Credential Manager
+PASS  speech sets itself up: , 41102 ms
+PASS  speech becomes text: "Open Notepad and write a shopping list." from 3.0 s, 267 ms
+PASS  a click on Yes lets it go on: asked "Press Return? It can send or submit. “dear Anna”", then "Done", field "dear Anna⏎bye"
+PASS  a firm mouse move stops it: running True, stopped True, says "Stopped"
+PASS  the talk key works: listening False, said "No microphone. Check Windows Settings, Privacy, Microphone, and let desktop apps use it.", after letting go "No microphone. Check Windows Settings, Privacy, Microphone, and let desktop apps use it."
+0 failed
