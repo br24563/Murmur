@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace Murmur.Core.Tests;
@@ -6,7 +5,13 @@ namespace Murmur.Core.Tests;
 /// <summary>docs/TROUBLESHOOTING.md quotes Murmur in “curly quotes”. Whoever changes a message must change it there too.</summary>
 public class TroubleshootingTests
 {
-    private static string Root([CallerFilePath] string here = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
+    /// <summary>The project's folder, found from where the test runs: a Release build does not know where its code was.</summary>
+    private static string Root()
+    {
+        var here = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(here.FullName, "docs", "TROUBLESHOOTING.md"))) here = here.Parent ?? throw new DirectoryNotFoundException("docs/TROUBLESHOOTING.md");
+        return here.FullName;
+    }
 
     /// <summary>Lines of the app's code, without comments and without the checks, which the owner never sees.</summary>
     private static readonly List<string> Code = new[] { "src/Murmur.App", "src/Murmur.Core" }
