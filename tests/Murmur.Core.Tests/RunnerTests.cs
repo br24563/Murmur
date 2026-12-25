@@ -214,6 +214,13 @@ public class RunnerTests
         Assert.Equal(Stopped, await b.Run(words)); Assert.Single(b.Questions); Assert.Empty(b.PC.Log);
     }
 
+    [Theory, InlineData(true), InlineData(false)] public async Task ScrollingALongPageIsNotStuck(bool moves)
+    {
+        var down = Enumerable.Repeat(new[] { "scroll down 25", "look" }, 12).ToArray();
+        var b = new Bench(new ScriptedBrain([.. down, ["done"]]), new ScriptedBrain(down)); b.PC.PageMoves = moves;
+        Assert.Equal(moves ? Done() : Failed("I was not getting any further, so I stopped."), await b.Run("find the end of this")); Assert.Equal(moves, b.PC.Log.Count == 12);
+    }
+
     [Fact] public async Task GoingInCirclesEnds()
     {
         var same = Enumerable.Repeat(new[] { "click 1 \"Next\"", "look" }, 12).ToArray();

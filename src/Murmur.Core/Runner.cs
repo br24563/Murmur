@@ -117,7 +117,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             if (clock() - began > MostSeconds) throw new Halt("That took over 10 minutes, so I stopped.");
             var turn = Prompt.Turn(sight.App, sight.Targets, job.Request, Prompt.Recent(history), text, talk);
             List<string> written = [];
-            bool started = false, ended = false, again = false, reading = false, harder = false, moved = false;
+            bool started = false, ended = false, again = false, reading = false, harder = false, moved = false, scrolled = false;
             Target? selected = null;
             try
             {
@@ -181,7 +181,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                             selected = step is Step.Click k && place.Targets[k.N - 1].Role is "row" or "listitem" ? place.Targets[k.N - 1] : null;
                             try
                             {
-                                if (await Perform(job, step, step is Step.Open or Step.Web ? null : place) is { } did) history.Add(did); else again = true;
+                                if (await Perform(job, step, step is Step.Open or Step.Web ? null : place) is { } did) { history.Add(did); scrolled |= step is Step.Scroll s && did == $"scrolled {s.Lines}"; } else again = true;
                                 if (round > 3) Show($"Step {history.Count}: {Text.Prefix(job.Request, 60)}");
                             }
                             catch (Miss miss) { lastMiss = miss.Message; history.Add(Failed(miss)); again = true; }
@@ -210,8 +210,8 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 if (brain == strong) throw new Halt("That one is too hard for now.");
                 brain = strong; Show("Thinking harder");
             }
-            // The same plan on the same screen again means it is stuck.
-            repeats = written.Count > 0 && written.SequenceEqual(before) && sight.Targets.SequenceEqual(listed) ? repeats + 1 : 0;
+            // The same plan on the same screen again means it is stuck. A page that scrolled is not the same, also when it shows no controls.
+            repeats = !scrolled && written.Count > 0 && written.SequenceEqual(before) && sight.Targets.SequenceEqual(listed) ? repeats + 1 : 0;
             before = written; listed = sight.Targets;
             if (repeats >= 2)
             {
