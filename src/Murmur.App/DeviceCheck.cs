@@ -44,7 +44,7 @@ internal static class DeviceCheck
         void Note(string line) { lock (log) { log.Add(line); File.WriteAllLines(Path.Combine(folder, "devices.txt"), log); } }
         void Check(string what, bool ok, string detail) { if (!ok) failed++; Note($"{(ok ? "PASS" : "FAIL")}  {what}: {detail}"); }
         async Task Part(string name, Func<Task> run) { try { await run(); } catch (Exception e) { Check(name, false, e.ToString()); } }
-        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {GetSystemMetrics(SM_CMONITORS)} screen(s)");
+        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {System.Windows.Forms.Screen.AllScreens.Length} screen(s)");
 
         var asleep = 0; using var over = new CancellationTokenSource(); Guard(over.Token, line => { asleep++; Note(line); });
         await Part("sizes", () =>
@@ -58,12 +58,12 @@ internal static class DeviceCheck
         await Part("mouse", () => Mouse(Check, Note));
         await Part("microphone", () => Microphone(Check));
         await Part("the bar", () => Bar(Check, Note));
-        await Part("screen changes", () => ScreenChanges(Check, Note));
         await Part("the Yes button", () => Yes(Check, Note));
         await Part("a control that is gone", () => Gone(Check));
         await Part("first use", () => FirstUseCheck.Run(Check, Note, folder));
         await Part("speech files", () => SpeechFiles(Check));
         await Part("two copies", () => TwoCopies(Check));
+        await Part("screen changes", () => ScreenChanges(Check, Note));
         over.Cancel(); Check("the app answered all the time", asleep == 0, $"asleep {asleep} times");
         foreach (var k in new ushort[] { 0x7C, 0xA3, 0xA5, 0xA2 }) Key(k, true);
         if (File.Exists(AppLog.FilePath)) { Note("---- log"); foreach (var l in File.ReadLines(AppLog.FilePath).Where(l => l.Length > 0 && char.IsDigit(l[0])).TakeLast(40)) Note(l.Length > 300 ? l[..300] : l); }
@@ -90,6 +90,13 @@ internal static class DeviceCheck
             }
         }) { IsBackground = true }.Start();
     }
+
+    /// <summary>
+    /// A smaller screen, or null for the usual one. Never from the UI thread: Windows changes the screen for an owner from outside too. Made
+    /// by the UI thread itself, while .NET's SystemEvents call that thread (the tray icon and Screen.AllScreens listen to them there), a change
+    /// can leave it asleep with work in its queue until any message comes. Murmur itself never changes the screen.
+    /// </summary>
+    private static Task<int> Resize(DEVMODE? to) => Task.Run(() => { if (to is not { } mode) return DisplayBack(0, 0); return ChangeDisplaySettingsW(ref mode, 0); });
 
     /// <summary>F15. Ctrl+C would end the program that runs the check, when its console is in front.</summary>
     private const ushort Harmless = 0x7E;
@@ -216,10 +223,10 @@ internal static class DeviceCheck
         else
         {
             other.Fields = 0x80000 | 0x100000;
-            var changed = ChangeDisplaySettingsW(ref other, 0); await Task.Delay(1500);
+            var changed = await Resize(other); await Task.Delay(1500);
             var work = WorkArea(0); var at = Rect(new System.Windows.Interop.WindowInteropHelper(bar).Handle);
             check("the bar follows when the screen changes", changed == 0 && at.Bottom == work.Bottom && at.Right - at.Left == work.Right - work.Left, $"changed to {other.Width}x{other.Height} ({changed}), work area ends at {work.Bottom}, bar at {at.Bottom}");
-            DisplayBack(0, 0); await Task.Delay(1500);
+            await Resize(null); await Task.Delay(1500);
         }
 
         var me = GetCurrentProcess(); var (gdi, user) = (GetGuiResources(me, 0), GetGuiResources(me, 1));
@@ -229,49 +236,31 @@ internal static class DeviceCheck
         check("showing the bar sixty times leaks nothing", gdiNow <= gdi + 10 && userNow <= user + 10, $"GDI {gdi} then {gdiNow}, USER {user} then {userNow}");
         bar.Close();
     }
-    /// <summary>
-    /// The tray icon's Windows Forms parts listen to .NET's SystemEvents. When they did so on the UI thread, about every third screen change
-    /// left the app asleep. The tray is the real one, without the second layer (<see cref="Stir"/>), which a running Murmur has as well.
-    /// </summary>
+    /// <summary>The whole app, with its tray icon and the bar up: does it go on when the screen changes?</summary>
     private static async Task ScreenChanges(Action<string, bool, string> check, Action<string> note)
     {
         var (ui, id) = (System.Windows.Threading.Dispatcher.CurrentDispatcher, GetCurrentThreadId());
-        using var tray = new Tray(new Controller(ui), ui);
-        await Until(() => tray.Ready, 5000); tray.ShowMenu(300); await Task.Delay(1000);
-        var listeners = Listeners(); var here = listeners.Where(l => l.Contains(nameof(System.Windows.Threading.DispatcherSynchronizationContext))).ToList();
-        check("nothing on the UI thread listens to .NET's system events", listeners.Count > 0 && here.Count == 0, $"{listeners.Count} listen, here: {(here.Count == 0 ? "none" : string.Join(", ", here))}");
-
-        var bar = new Overlay(); bar.Show(new("Working", Running: true)); await Task.Delay(300);
-        var (rounds, asleep, trayAsleep, refused) = (6, 0, 0, 0);
-        await Task.Run(async () =>
+        var app = new Controller(ui) { Quiet = true }; app.Start(); await Task.Delay(2000);
+        const int changes = 12; var (asleep, refused) = (0, 0);
+        try
         {
-            bool Answers() { using var done = new ManualResetEventSlim(); ui.BeginInvoke(done.Set); return done.Wait(4000); }
-            for (var n = 0; n < rounds * 2; n++)
+            for (var n = 0; n < changes; n++)
             {
-                var small = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Fields = 0x80000 | 0x100000, Width = 800, Height = 600 };
-                if ((n % 2 == 0 ? ChangeDisplaySettingsW(ref small, 0) : DisplayBack(0, 0)) != 0) refused++;
-                await Task.Delay(700);
-                if (!Answers()) { asleep++; PostThreadMessageW(id, 0, 0, 0); }
-                if (!await tray.Answers(4000)) trayAsleep++;
+                app.Tell("The screen changes now, and this stays readable.", false);
+                if (await Resize(n % 2 == 0 ? new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Fields = 0x80000 | 0x100000, Width = 800, Height = 600 } : null) != 0) refused++;
+                var answers = Task.Run(() =>
+                {
+                    Thread.Sleep(600);
+                    using var done = new ManualResetEventSlim(); ui.BeginInvoke(done.Set);
+                    if (done.Wait(4000)) return true;
+                    PostThreadMessageW(id, 0, 0, 0); return false;
+                });
+                if (!await answers) asleep++;
             }
-        });
-        bar.Close();
-        if (refused > 0) note($"NOT TESTED  {refused} of {rounds * 2} screen changes: Windows refused them");
-        check("the app goes on when the screen changes", asleep == 0, $"asleep after {asleep} of {rounds * 2 - refused} changes");
-        note($"      the tray's own thread was asleep after {trayAsleep}");
-    }
-
-    /// <summary>Who listens to .NET's system events, and how each is called. .NET has no public way to ask.</summary>
-    private static List<string> Listeners()
-    {
-        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
-        object? Of(object o, string name) => o.GetType().GetField(name, any)?.GetValue(o);
-        var found = new List<string>();
-        if (typeof(Microsoft.Win32.SystemEvents).GetField("s_handlers", any)?.GetValue(null) is System.Collections.IDictionary all)
-            foreach (System.Collections.DictionaryEntry kind in all)
-                foreach (var one in (System.Collections.IEnumerable)kind.Value!)
-                    found.Add($"{(Of(one, "_delegate") as Delegate)?.Method.DeclaringType?.Name} on {Of(one, "_syncContext")?.GetType().Name}");
-        return found;
+        }
+        finally { await Resize(null); app.Dispose(); }
+        if (refused == changes) note("NOT TESTED  the app while the screen changes: Windows refused every change");
+        else check("the whole app goes on when the screen changes", asleep == 0, $"asleep after {asleep} of {changes - refused} changes");
     }
 
     [DllImport("kernel32.dll")] private static extern nint GetCurrentProcess();

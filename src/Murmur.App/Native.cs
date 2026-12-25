@@ -42,7 +42,7 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
     /// <summary>dwTime is the tick count (GetTickCount, milliseconds) of the last input in this session.</summary>
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-    public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79, SM_SWAPBUTTON = 23, SM_CMONITORS = 80;
+    public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79, SM_SWAPBUTTON = 23;
 
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -112,7 +112,7 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
     public const int MDT_EFFECTIVE_DPI = 0;
-    public const int WM_DPICHANGED = 0x02E0, WM_DISPLAYCHANGE = 0x7E, WM_SETTINGCHANGE = 0x1A, SPI_SETWORKAREA = 0x2F, WM_SYSCOLORCHANGE = 0x15, WM_THEMECHANGED = 0x31A;
+    public const int WM_DPICHANGED = 0x02E0, WM_DISPLAYCHANGE = 0x7E, WM_SETTINGCHANGE = 0x1A, SPI_SETWORKAREA = 0x2F;
 
     // ---- Hooks -------------------------------------------------------------------------------------------------
 
@@ -280,17 +280,6 @@ internal static class Native
             return GetForegroundWindow() == hwnd;
         }
         catch (Exception e) { Log("raise", e); return false; }
-    }
-
-    /// <summary>
-    /// Call it on the UI thread when a screen or a Windows setting changed. Windows can then leave the thread asleep although work is
-    /// waiting in its queue, until some message comes. So another thread sends it a few that say nothing. This is the second layer: the
-    /// first is that nothing on the UI thread listens to .NET's SystemEvents (see <see cref="Tray"/>).
-    /// </summary>
-    public static void Stir()
-    {
-        var ui = GetCurrentThreadId();
-        _ = Task.Run(async () => { foreach (var ms in new[] { 50, 200, 750, 2000 }) { await Task.Delay(ms); PostThreadMessageW(ui, 0, 0, 0); } });
     }
 
     /// <summary>The work area (screen minus taskbar) of the monitor that shows this window, or the primary one.</summary>

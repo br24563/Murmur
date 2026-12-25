@@ -91,8 +91,9 @@ internal static partial class SelfCheck
     {
         try
         {
-            using var image = new System.Drawing.Bitmap(Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN), Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN));
-            using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN), Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN), 0, 0, image.Size);
+            var b = System.Windows.Forms.SystemInformation.VirtualScreen;
+            using var image = new System.Drawing.Bitmap(b.Width, b.Height);
+            using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(b.Left, b.Top, 0, 0, image.Size);
             image.Save(Path.Combine(folder, name + ".png"));
         }
         catch (Exception e) { Note("no picture: " + e.Message); }
