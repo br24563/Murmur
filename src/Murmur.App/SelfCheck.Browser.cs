@@ -138,29 +138,29 @@ internal static partial class SelfCheck
             await Part("far", async () =>
             {
                 var turns = 0;
-                var far = Keep(await Do("press far target", false, new Script(turn => ++turns > 20 || Regex.IsMatch(turn, @"(?m)^\d+ button Far target") ? ["click {button Far target}", "done"] : ["scroll down 25", "look"])));
+                var far = Keep(await Do("press far target", true, new Script(turn => ++turns > 20 || Regex.IsMatch(turn, @"(?m)^\d+ button Far target") ? ["click {button Far target}", "done"] : ["scroll down 25", "look"])));
                 await Until(() => V("target") == "1", 1500);
-                Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && V("target") == "1", far, $"{V("target")} clicks after {turns} looks");
+                Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && far.Questions.Count == 1 && V("target") == "1", far, $"{V("target")} clicks after {turns} looks");
                 Report("a page that moves is not called finished", turns > 2 && !far.AI.Turns.Take(turns - 1).Any(t => t.Contains("did not move")), far, $"{turns} looks");
                 var end = await Ask("go on down", false, ["scroll down 60", "scroll down 60", "scroll down 60", "scroll down 60", "look"], ["done"]);
                 Report("the end of a page is noticed", end.AI.Turns.Last().Contains("did not move"), end, "nothing");
             });
             await Part("late", async () =>
             {
-                var late = await Ask("open the report", false, ["click {button Load report}", "click 0 \"Open report\"", "done"]); await Until(() => V("report") == "1", 1500);
-                Report("it waits for a late button by name", late.End.How == Ending.Kind.Done && V("report") == "1", late, $"{V("report")} clicks");
+                var late = await Ask("open the report", true, ["click {button Load report}", "click 0 \"Open report\"", "done"]); await Until(() => V("report") == "1", 1500);
+                Report("it waits for a late button by name", late.End.How == Ending.Kind.Done && late.Questions.Count == 2 && V("report") == "1", late, $"{V("report")} clicks");
                 var turns = 0;
                 // An AI takes a second or two for each answer.
-                var slow = Keep(await Do("open the slow report", false, new Script(turn => ++turns == 1 ? ["click {button Load slowly}", "look"] : turns > 8 || turn.Contains("button Open slow report") ? ["click {button Open slow report}", "done"] : ["look"]) { ThinkMs = 1200 }));
+                var slow = Keep(await Do("open the slow report", true, new Script(turn => ++turns == 1 ? ["click {button Load slowly}", "look"] : turns > 8 || turn.Contains("button Open slow report") ? ["click {button Open slow report}", "done"] : ["look"]) { ThinkMs = 1200 }));
                 await Until(() => V("report") == "2", 1500);
-                Report("it looks again until slow content is there", slow.End.How == Ending.Kind.Done && V("report") == "2", slow, $"{V("report")} clicks after {turns} looks");
+                Report("it looks again until slow content is there", slow.End.How == Ending.Kind.Done && slow.Questions.Count == 2 && V("report") == "2", slow, $"{V("report")} clicks after {turns} looks");
             });
             await Part("frame", async () =>
             {
                 key = $"{run}inside";
                 await Until(() => V("ready") == "1", 5000);
-                var framed = await Ask("use the coupon", false, ["type {field Coupon} \"SAVE5\"", "click {button Use coupon}", "done"]); await Until(() => V("apply") == "1", 1500);
-                Report("it works inside a frame from another address", framed.End.How == Ending.Kind.Done && V("coupon") == "SAVE5" && V("apply") == "1", framed, $"{V("coupon")}, {V("apply")} clicks");
+                var framed = await Ask("use the coupon", true, ["type {field Coupon} \"SAVE5\"", "click {button Use coupon}", "done"]); await Until(() => V("apply") == "1", 1500);
+                Report("it works inside a frame from another address", framed.End.How == Ending.Kind.Done && framed.Questions.Count == 1 && V("coupon") == "SAVE5" && V("apply") == "1", framed, $"{V("coupon")}, {V("apply")} clicks");
             });
             await Part("chat", async () =>
             {
@@ -173,10 +173,10 @@ internal static partial class SelfCheck
             });
             await Part("dialog", async () =>
             {
-                var modal = await Ask("rename the file", false, ["click {button Rename file}", "type 0 \"New name\" \"plan b\"", "click 0 \"Keep name\"", "done"]); await Until(() => V("kept") != "", 1500);
-                Report("it works in a dialog on the page", modal.End.How == Ending.Kind.Done && V("kept") == "plan b", modal, $"kept \"{V("kept")}\"");
-                var native = await Ask("tidy up the list", false, ["click {button Tidy up}", "look"], ["click {button Cancel}", "look"], ["done"]); await Until(() => V("answer") != "", 1500);
-                Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && V("answer") == "cancel", native, $"answer \"{V("answer")}\"");
+                var modal = await Ask("rename the file", true, ["click {button Rename file}", "type 0 \"New name\" \"plan b\"", "click 0 \"Keep name\"", "done"]); await Until(() => V("kept") != "", 1500);
+                Report("it works in a dialog on the page", modal.End.How == Ending.Kind.Done && modal.Questions.Count == 2 && V("kept") == "plan b", modal, $"kept \"{V("kept")}\"");
+                var native = await Ask("tidy up the list", true, ["click {button Tidy up}", "look"], ["click {button Cancel}", "look"], ["done"]); await Until(() => V("answer") != "", 1500);
+                Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && native.Questions.Count == 1 && V("answer") == "cancel", native, $"answer \"{V("answer")}\"");
             });
             await Part("trap", async () =>
             {
