@@ -146,7 +146,9 @@ internal static partial class SelfCheck
                 var turns = 0;
                 var far = Keep(await Do("press far target", true, new Script(turn => ++turns > 20 || Regex.IsMatch(turn, @"(?m)^\d+ button Far target") ? ["click {button Far target}", "done"] : ["scroll down 25", "look"])));
                 await Until(() => V("target") == "1", 1500);
-                Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && far.Questions.Count == 1 && V("target") == "1", far, $"{V("target")} clicks after {turns} looks");
+                // The page can still glide while the question is up. Then the first Yes does nothing, the AI hears why, and it asks once more: one click in all.
+                var glided = far.AI.Turns.Any(t => t.Contains("The screen changed while I was asking."));
+                Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && far.Questions.Count == (glided ? 2 : 1) && V("target") == "1", far, $"{V("target")} clicks after {turns} looks, moved during the question: {glided}");
                 Report("a page that moves is not called finished", turns > 2 && !far.AI.Turns.Take(turns - 1).Any(t => t.Contains("did not move")), far, $"{turns} looks");
                 var end = await Ask("go on down", false, ["scroll down 60", "scroll down 60", "scroll down 60", "scroll down 60", "look"], ["done"]);
                 Report("the end of a page is noticed", end.AI.Turns.Last().Contains("did not move"), end, "nothing");
