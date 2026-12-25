@@ -70,6 +70,8 @@ internal static partial class SelfCheck
             foreach (var a in new[] { "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--start-maximized", $"http://localhost:{server.Port}/?show={part}&run={run}{more}" }) start.ArgumentList.Add(a);
             var p = Process.Start(start); first ??= p;
             if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
+            // The page answers before its tab is in front. Until then the window still shows the page before it.
+            if (!await Until(() => (Native.Title(Native.GetForegroundWindow()) + " ").Contains($"Murmur test page {run} "), 5000)) throw new Halt($"{name} did not bring {part} to the front");
         }
         async Task<Did> Ask(string words, bool yes, params string[][] answers) => Keep(await Do(words, yes, answers));
         Did Keep(Did did) { told.AddRange(did.AI.Turns); told.AddRange(did.Questions); return did; }
@@ -88,6 +90,10 @@ internal static partial class SelfCheck
             Screen.EnableAppAccessibility();
             await Part("form", async () =>
             {
+                // The browser's own buttons come and go, such as "Sign in to Chrome?". What they are called says nothing about the page.
+                var (seen, says) = (await hands.Look(CancellationToken.None), await hands.Words(CancellationToken.None));
+                var bars = seen.Targets.Where(t => t.Role == "button" && (t.Label is "Reload" or "Refresh" || t.Label.StartsWith("Sign in to", StringComparison.Ordinal))).Select(t => t.Label).ToList();
+                Check($"{name}: the browser's own buttons are not what the page says", bars.Count > 0 && !bars.Any(says.Contains) && says.Contains("Send") && says.Contains("Delete"), $"on its bar {string.Join(", ", bars)}; of those in the text: {string.Join(", ", bars.Where(says.Contains))}; {says.Count} lines, first \"{says.FirstOrDefault()}\"");
                 var fill = await Ask("fill in the form", false, ["type {field Your name} \"Anna Lee\"", "type {field City} \"Oslo\"", "type {field|textarea Notes} \"ring twice\"", "click {checkbox Gift wrap}", "done"]);
                 await Until(() => V("gift") == "true", 1500);
                 Report("it fills a form", fill.End.How == Ending.Kind.Done && V("name") == "Anna Lee" && V("city") == "Oslo" && V("notes") == "ring twice" && V("gift") == "true", fill, $"{V("name")}, {V("city")}, {V("notes")}, {V("gift")}");
