@@ -70,12 +70,20 @@ internal sealed class Speech : IDisposable
         config.ModelConfig.NumThreads = AudioMath.Threads(Environment.ProcessorCount);
         config.ModelConfig.Provider = "cpu";
         config.DecodingMethod = "greedy_search";
-        try { return recognizer = new OfflineRecognizer(config); }
+        try
+        {
+            var made = new OfflineRecognizer(config);
+            // With damaged files the library makes an empty recognizer and says nothing.
+            using (var probe = made.CreateStream()) if (probe.Handle != 0) return recognizer = made;
+            made.Dispose();
+            throw new InvalidDataException("The speech library refused the model files.");
+        }
         catch (Exception e)
         {
             AppLog.Error("speech load", e);
-            var why = MissingRuntime(e) ? SpeechSetup.RuntimeMessage : "The speech model could not load. Set it up again in Murmur's settings.";
-            SpeechSetup.MarkBroken(why);
+            var runtime = MissingRuntime(e);
+            var why = runtime ? SpeechSetup.RuntimeMessage : "The speech model could not load. Set it up again in Murmur's settings.";
+            SpeechSetup.MarkBroken(why, !runtime);
             throw new Halt(why);
         }
     }
