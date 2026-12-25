@@ -113,14 +113,23 @@ internal static class DeviceCheck
         var pressed = new List<string>();
         var window = new Window { Width = 300, Height = 200, Left = 100, Top = 100, Topmost = true, Background = System.Windows.Media.Brushes.White, Title = "Mouse" };
         window.PreviewMouseDown += (_, e) => pressed.Add(e.ChangedButton.ToString());
-        window.Show(); window.Activate(); await Task.Delay(300);
-        var r = Rect(new System.Windows.Interop.WindowInteropHelper(window).Handle); var at = new PointD((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+        window.Show(); window.Activate();
+        // Another program's window may lie on top. Find a place where a click reaches this one.
+        RECT r = default; PointD at = default; var covers = new List<string>(); var me = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        foreach (var (left, top) in new[] { (100, 100), (600, 100), (20, 450), (650, 450), (350, 280) })
+        {
+            window.Left = left; window.Top = top; await Task.Delay(300);
+            r = Rect(me); at = new PointD((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+            var there = GetAncestor(WindowFromPoint(new POINT { X = (int)at.X, Y = (int)at.Y }), GA_ROOT);
+            if (there == me) { covers.Clear(); break; }
+            covers.Add($"{ClassName(there)} of {Path.GetFileName(ExePath(Pid(there)))} at {left},{top}");
+        }
         try
         {
             Input.Click(at); await Task.Delay(300);
             var was = SwapMouseButton(true); await Task.Delay(100);
             Input.Click(at); await Task.Delay(300);
-            check("a click is a click, also with swapped mouse buttons", !was && string.Join(" ", pressed) == "Left Left", string.Join(" ", pressed));
+            check("a click is a click, also with swapped mouse buttons", !was && string.Join(" ", pressed) == "Left Left", string.Join(" ", pressed) + (covers.Count > 0 ? "covered by " + string.Join(", ", covers) : ""));
         }
         finally { SwapMouseButton(false); }
 
