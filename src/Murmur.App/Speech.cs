@@ -14,6 +14,8 @@ internal sealed class Speech : IDisposable
 
     public bool Recording => mic.Taking;
     public string? DeviceId { get => mic.DeviceId; set => mic.DeviceId = value; }
+    /// <summary>Recording cannot go on, and why. On a worker thread.</summary>
+    public event Action<string>? Lost { add => mic.Lost += value; remove => mic.Lost -= value; }
     public List<MicDevice> Devices() => mic.Devices();
 
     public Speech()
@@ -25,7 +27,7 @@ internal sealed class Speech : IDisposable
     private static async Task Quiet(Task t) { try { await t; } catch (Exception e) { AppLog.Error("speech warm-up", e); } }
 
     /// <summary>Opens the microphone. False when there is none or Windows privacy settings block it.</summary>
-    public bool Start() { Stop(); return mic.Begin(); }
+    public bool Start() => mic.Begin();
     public void Stop() => mic.Abort();
 
     /// <summary>Records a moment more, stops and gives the audio (16 kHz mono), or null for a tap or a stop. <c>Why</c> says what went wrong.</summary>
