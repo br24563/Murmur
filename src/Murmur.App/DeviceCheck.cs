@@ -44,7 +44,7 @@ internal static class DeviceCheck
         void Note(string line) { log.Add(line); File.WriteAllLines(Path.Combine(folder, "devices.txt"), log); }
         void Check(string what, bool ok, string detail) { if (!ok) failed++; Note($"{(ok ? "PASS" : "FAIL")}  {what}: {detail}"); }
         async Task Part(string name, Func<Task> run) { try { await run(); } catch (Exception e) { Check(name, false, e.ToString()); } }
-        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {System.Windows.Forms.Screen.AllScreens.Length} screen(s)");
+        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {GetSystemMetrics(SM_CMONITORS)} screen(s)");
 
         await Part("sizes", () =>
         {

@@ -36,7 +36,9 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     public string? Question { get; private set; }
     public nint LastApp => Hands.LastApp;
 
-    public Dictionary<Choice, Setup> Setups { get; } = [];
+    /// <summary>Replaced, never changed, because the tray reads it from its own thread.</summary>
+    public IReadOnlyDictionary<Choice, Setup> Setups { get => setups; }
+    private volatile Dictionary<Choice, Setup> setups = [];
     public bool HasKey { get; private set; } = KeyStore.Read() is not null;
     public string? HooksProblem => hooks?.Problem;
     public List<MicDevice> Microphones() => speech.Devices();
@@ -59,7 +61,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     {
         Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings or quit.
-        Try("start tray", () => tray = new Tray(this));
+        Try("start tray", () => tray = new Tray(this, ui));
         Try("start bar", () => { bar = new Overlay(); bar.Answered += Reply; Changed += () => { if (Visible) bar.Show(new(Status, Question is not null, Listening, Bad, Running, LastApp)); else bar.Away(Running); }; });
         Try("start typed box", () =>
         {
@@ -103,6 +105,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
 
     private nint OnMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if (msg is WM_DISPLAYCHANGE or WM_SETTINGCHANGE or WM_SYSCOLORCHANGE or WM_THEMECHANGED) Native.Stir();
         if ((msg == WM_WTSSESSION_CHANGE && (int)wParam is WTS_SESSION_LOCK or WTS_CONSOLE_DISCONNECT or WTS_REMOTE_DISCONNECT) || (msg == WM_POWERBROADCAST && (int)wParam == PBT_APMSUSPEND)) Stop();
         // Back again: Windows may have dropped the hooks meanwhile, and a key held before was let go unseen.
         if ((msg == WM_WTSSESSION_CHANGE && (int)wParam is WTS_SESSION_UNLOCK or WTS_CONSOLE_CONNECT or WTS_REMOTE_CONNECT) || (msg == WM_POWERBROADCAST && (int)wParam == PBT_APMRESUMEAUTOMATIC)) hooks?.Renew();
@@ -138,7 +141,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     public async Task Refresh()
     {
         HasKey = KeyStore.Read() is not null;
-        foreach (var c in Enum.GetValues<Choice>()) Setups[c] = await c.Check(HasKey);
+        foreach (var c in Enum.GetValues<Choice>()) { var state = await c.Check(HasKey); setups = new(setups) { [c] = state }; }
         window?.Refresh();
     }
 
@@ -318,6 +321,8 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     // ---- for the self-check ----
     internal void UseForCheck(IBrain ai) { runner = new Runner(Hands, ai, ai); problem = null; }
     internal PointD? YesAt => Question is null || bar is not { Answerable: true } ? null : bar.YesAt;
+
+    internal Tray? TheTray => tray;
 
     public void RemoveTray() { tray?.Dispose(); tray = null; }
 
