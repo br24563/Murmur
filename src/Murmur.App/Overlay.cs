@@ -106,10 +106,12 @@ internal sealed class Overlay : Window
     /// <summary>The monitor's work area and DPI while a request runs, so the pill does not jump between screens mid-job.</summary>
     private (RECT Work, uint Dpi)? locked;
     private (RECT Work, uint Dpi)? last;
+    private BarView? shown;
 
     public event Action<bool>? Answered;
     private readonly Button yes, no;
     private readonly Border pill;
+    private readonly ScrollViewer scroll;
     /// <summary>The middle of the Yes button on the screen, for the self-check.</summary>
     internal Murmur.Core.PointD YesAt { get { var p = yes.PointToScreen(new Point(yes.ActualWidth / 2, yes.ActualHeight / 2)); return new(p.X, p.Y); } }
 
@@ -130,8 +132,10 @@ internal sealed class Overlay : Window
         buttons.Children.Add(yes);
         no = Make("No", false);
         buttons.Children.Add(no);
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(dot); row.Children.Add(text); row.Children.Add(buttons);
+        // The text gets the room that the buttons leave, so a long question or a narrow screen never pushes them out of sight.
+        DockPanel.SetDock(dot, Dock.Left); DockPanel.SetDock(buttons, Dock.Right);
+        scroll = new ScrollViewer { Content = text, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        var row = new DockPanel { Children = { dot, buttons, scroll } };
         pill = new Border
         {
             Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 10, 18, 10), Child = row,
@@ -151,6 +155,8 @@ internal sealed class Overlay : Window
     private nint OnMessage(nint h, int msg, nint wParam, nint lParam, ref bool handled)
     {
         if (msg == WM_DPICHANGED) Dispatcher.BeginInvoke(() => { if (last is { } a) Place(a, true); });
+        // A screen came, went or changed, or the taskbar did: the place chosen before may be off the screen now.
+        if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && (int)wParam == SPI_SETWORKAREA)) Dispatcher.BeginInvoke(() => { locked = null; if (IsVisible && shown is { } e) Show(e); });
         return 0;
     }
 
@@ -165,7 +171,7 @@ internal sealed class Overlay : Window
     }
 
     /// <summary>The text is longer than the screen allows, so it can be scrolled.</summary>
-    internal bool Scrolls => false;
+    internal bool Scrolls => scroll.ScrollableHeight > 0;
     /// <summary>Where the parts are inside the window, for the check.</summary>
     internal (Rect Window, Rect Pill, Rect Text, Rect Yes, Rect No) Parts
     {
@@ -198,8 +204,11 @@ internal sealed class Overlay : Window
         if (hwnd == 0) return;
         last = area;
         var w = area.Work;
-        var height = (int)Math.Ceiling(StripDip * area.Dpi / 96.0);
-        int x = w.Left, y = w.Bottom - height, width = w.Right - w.Left;
+        // Higher only for a long text: the owner must see all of what a Yes allows. More than the screen holds can be scrolled.
+        scroll.MaxHeight = Math.Max(20, Strip.Room(w.Top, w.Bottom, area.Dpi) - 60);
+        pill.Measure(new Size((w.Right - w.Left) * 96.0 / area.Dpi, double.PositiveInfinity));
+        ((UIElement)Content).InvalidateMeasure();   // that was only a question; the window lays it out for real
+        var (x, y, width, height) = Strip.For(w.Left, w.Top, w.Right, w.Bottom, area.Dpi, Math.Max(StripDip, pill.DesiredSize.Height));
         var me = Rect(hwnd);
         if (!force && me.Left == x && me.Top == y && me.Right - me.Left == width && me.Bottom - me.Top == height)
         {
@@ -213,7 +222,8 @@ internal sealed class Overlay : Window
     /// <param name="at">Only the check gives a place.</param>
     public void Show(BarView e, (RECT Work, uint Dpi)? at = null)
     {
-        text.Text = e.Text;
+        shown = e;
+        if (text.Text != e.Text) { text.Text = e.Text; scroll.ScrollToTop(); }
         dot.Fill = e.Listening ? Brushes.IndianRed : e.Bad ? Look.Warn : e.Running ? Look.Accent : Look.Good;
         var asking = e.Asking && !e.Listening;
         buttons.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
@@ -240,7 +250,7 @@ internal sealed class Overlay : Window
 /// <summary>What the bar shows. <see cref="App"/> is the last app in front.</summary>
 internal sealed record BarView(string Text, bool Asking = false, bool Listening = false, bool Bad = false, bool Running = false, nint App = 0);
 
-/// <summary>The typed request box (the typed-box hotkey or the tray). It hands the request back to the app that was in front.</summary>
+/// <summary>The typed request box, from the tray. It hands the request back to the app that was in front.</summary>
 internal sealed class AskBox : Window
 {
     private readonly TextBox box = new() { FontSize = 16, Padding = new Thickness(8), BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Ink, FontFamily = Look.Font };
@@ -273,11 +283,24 @@ internal sealed class AskBox : Window
         };
     }
 
+    /// <summary>In the middle of the app's screen. The one it opened on last may be gone.</summary>
+    private void Centre()
+    {
+        var (work, hwnd) = (WorkArea(target), new WindowInteropHelper(this).Handle);
+        // Twice: moving to a screen with another scale changes the size.
+        for (var n = 0; n < 2; n++)
+        {
+            var me = Rect(hwnd);
+            SetWindowPos(hwnd, 0, (work.Left + work.Right - me.Right + me.Left) / 2, (work.Top + work.Bottom - me.Bottom + me.Top) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     /// <summary>Opens in front with the cursor in the box. <paramref name="app"/> is the app the request is for.</summary>
     public void Open(nint app)
     {
         target = app;
         Show();
+        Centre();
         Activate();
         var me = new WindowInteropHelper(this).Handle;
         if (!IsActive && me != 0) Raise(me);
