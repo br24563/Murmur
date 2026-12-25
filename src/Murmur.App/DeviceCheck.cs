@@ -54,6 +54,7 @@ internal static class DeviceCheck
             return Task.CompletedTask;
         });
         await Part("talk key", () => TalkKey(Check));
+        await Part("mouse", () => Mouse(Check));
         await Part("microphone", () => Microphone(Check));
         await Part("the bar", () => Bar(Check, Note));
         await Part("speech files", () => SpeechFiles(Check));
@@ -106,6 +107,33 @@ internal static class DeviceCheck
         check("and the talk key works again", Seen() == "down up", Seen());
         check("both hooks work", hooks.Problem is null, hooks.Problem ?? "yes");
     }
+
+    private static async Task Mouse(Action<string, bool, string> check)
+    {
+        var pressed = new List<string>();
+        var window = new Window { Width = 300, Height = 200, Left = 100, Top = 100, Topmost = true, Background = System.Windows.Media.Brushes.White, Title = "Mouse" };
+        window.PreviewMouseDown += (_, e) => pressed.Add(e.ChangedButton.ToString());
+        window.Show(); window.Activate(); await Task.Delay(300);
+        var r = Rect(new System.Windows.Interop.WindowInteropHelper(window).Handle); var at = new PointD((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+        try
+        {
+            Input.Click(at); await Task.Delay(300);
+            var was = SwapMouseButton(true); await Task.Delay(100);
+            Input.Click(at); await Task.Delay(300);
+            check("a click is a click, also with swapped mouse buttons", !was && string.Join(" ", pressed) == "Left Left", string.Join(" ", pressed));
+        }
+        finally { SwapMouseButton(false); }
+
+        // Stopped while the owner holds Ctrl: the wheel must neither wait nor turn.
+        using var stop = new CancellationTokenSource(200); var clock = Stopwatch.StartNew(); var how = "it went on";
+        Key(0xA2, false, 0x1D); await Task.Delay(50);
+        var letGo = Task.Run(async () => { await Task.Delay(2500); Key(0xA2, true, 0x1D); });
+        try { await Input.Scroll(12, new RectD(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), stop.Token); } catch (OperationCanceledException) { how = "stopped"; }
+        var ms = clock.ElapsedMilliseconds; await letGo;
+        check("a scroll stops while Ctrl is held", how == "stopped" && ms < 1500, $"{how} after {ms} ms");
+        window.Close();
+    }
+    [DllImport("user32.dll")] private static extern bool SwapMouseButton(bool swap);
 
     private static async Task Microphone(Action<string, bool, string> check)
     {
