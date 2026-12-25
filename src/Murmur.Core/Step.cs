@@ -131,6 +131,8 @@ public abstract record Step
     /// <summary>A said name fits a control when it is the start of its label. The list shows the role first, so "row Anna Lee" fits too.</summary>
     internal static bool Fits(string said, Target target, IReadOnlyList<Target>? among = null)
     {
+        // The list shows a mark after the name, as in "Night light (off)". Exactly that mark may come with it.
+        if (target.Checked is { } on && said.EndsWith(on ? " (on)" : " (off)", StringComparison.Ordinal) && Fits(said[..said.LastIndexOf(" (", StringComparison.Ordinal)], target, among)) return true;
         var a = Router.Key(said); var b = Router.Key(target.Label);
         if (a.Length == 0 || b.Length == 0) return said == target.Label;
         bool Starts(string x) => x == b || b.StartsWith(x + " ", StringComparison.Ordinal) || (Core.Text.Count(x) >= 12 && b.StartsWith(x, StringComparison.Ordinal));
