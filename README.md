@@ -20,7 +20,7 @@ Needs Windows 10 (2004) or 11.
 ## Use it
 - **Talk:** hold right Ctrl (you can change it), speak, let go. "Open Notepad", "scroll down", "reply to Anna that I'm late". English for now.
 - **Stop:** press any key, click, or move the mouse firmly. Holding the talk key also stops it.
-- **Yes or No:** sending, paying, deleting, running commands and pressing Enter in most places wait for your click on Yes. This cannot be turned off. It goes by names and by what the window says. A button with no clear name asks too, but one with a harmless name that does something else can still slip through.
+- **Yes or No:** sending, paying, deleting, running commands and pressing Enter in most places wait for your click on Yes. This cannot be turned off. It goes by names and by what the window says. A button or menu item that Murmur does not know asks too, also when you said its name. What can still slip through: a harmless name that does something else, and links, tabs and list entries that do something but do not sound like it.
 - **Follow up:** "no, the other one" works. It remembers the last six requests until you quit.
 - **Type instead:** right-click the icon by the clock, then "Type a request".
 
