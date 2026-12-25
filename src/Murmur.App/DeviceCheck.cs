@@ -44,7 +44,7 @@ internal static class DeviceCheck
         void Note(string line) { lock (log) { log.Add(line); File.WriteAllLines(Path.Combine(folder, "devices.txt"), log); } }
         void Check(string what, bool ok, string detail) { if (!ok) failed++; Note($"{(ok ? "PASS" : "FAIL")}  {what}: {detail}"); }
         async Task Part(string name, Func<Task> run) { try { await run(); } catch (Exception e) { Check(name, false, e.ToString()); } }
-        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {System.Windows.Forms.Screen.AllScreens.Length} screen(s)");
+        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {GetSystemMetrics(SM_CMONITORS)} screen(s)");
 
         var asleep = 0; using var over = new CancellationTokenSource(); Guard(over.Token, line => { asleep++; Note(line); });
         await Part("sizes", () =>
@@ -92,9 +92,7 @@ internal static class DeviceCheck
     }
 
     /// <summary>
-    /// A smaller screen, or null for the usual one. Never from the UI thread: Windows changes the screen for an owner from outside too. Made
-    /// by the UI thread itself, while .NET's SystemEvents call that thread (the tray icon and Screen.AllScreens listen to them there), a change
-    /// can leave it asleep with work in its queue until any message comes. Murmur itself never changes the screen.
+    /// A smaller screen, or null for the usual one. Never from the UI thread: for an owner Windows changes the screen from outside too.
     /// </summary>
     private static Task<int> Resize(DEVMODE? to) => Task.Run(() => { if (to is not { } mode) return DisplayBack(0, 0); return ChangeDisplaySettingsW(ref mode, 0); });
 
@@ -236,11 +234,53 @@ internal static class DeviceCheck
         check("showing the bar sixty times leaks nothing", gdiNow <= gdi + 10 && userNow <= user + 10, $"GDI {gdi} then {gdiNow}, USER {user} then {userNow}");
         bar.Close();
     }
+    /// <summary>
+    /// The tray and its menu have a thread of their own. While they listened to .NET's system events on the UI thread, a screen change could
+    /// leave that thread asleep with work in its queue.
+    /// </summary>
+    private static async Task TrayMenu(Controller app, Action<string, bool, string> check)
+    {
+        if (app.TheTray is not { } tray) { check("the tray icon is there", false, "no tray"); return; }
+        Task<string> First() => tray.WithMenu(m => m.Items[0].Text ?? "");
+        async Task<bool> Click(string item, Func<bool> worked)
+        {
+            await tray.WithMenu(m => { m.Items.Cast<System.Windows.Forms.ToolStripItem>().Single(i => i.Text == item).PerformClick(); return true; });
+            return await Until(worked, 3000);
+        }
+        T? Open<T>() where T : Window => Application.Current.Windows.OfType<T>().FirstOrDefault(w => w.IsVisible);
+
+        var settings = Path.Combine(Folders.Local, "settings.json"); var kept = File.Exists(settings) ? File.ReadAllBytes(settings) : null; var key = app.Settings.TalkKey;
+        var before = await First(); app.SetTalkKey("f13"); var after = await First(); app.SetTalkKey(key);
+        if (kept is null) File.Delete(settings); else File.WriteAllBytes(settings, kept);
+        check("the tray menu shows the talk key of now", before.Contains(Desktop.Talk(key).Name) && after.Contains(Desktop.Talk("f13").Name) && before != after, $"\"{before}\", then \"{after}\"");
+
+        var (window, box) = (await Click("Settings", () => Open<SettingsWindow>() is not null), await Click("Type a request", () => Open<AskBox>() is not null));
+        Open<SettingsWindow>()?.Close(); Open<AskBox>()?.Hide();
+        check("the tray menu opens the settings and the request box", window && box, $"settings {window}, box {box}");
+
+        var listeners = Listeners(); var here = listeners.Where(l => l.EndsWith(nameof(System.Windows.Threading.DispatcherSynchronizationContext))).ToList();
+        check("nothing on the UI thread listens to .NET's system events", listeners.Count > 0 && here.Count == 0, $"{listeners.Count} listen, here: {(here.Count == 0 ? "none" : string.Join(", ", here))}");
+    }
+
+    /// <summary>Who listens to .NET's system events, and how each is called. .NET has no public way to ask.</summary>
+    private static List<string> Listeners()
+    {
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+        object? Of(object o, string name) => o.GetType().GetField(name, any)?.GetValue(o);
+        var found = new List<string>();
+        if (typeof(Microsoft.Win32.SystemEvents).GetField("s_handlers", any)?.GetValue(null) is System.Collections.IDictionary all)
+            foreach (System.Collections.DictionaryEntry kind in all)
+                foreach (var one in (System.Collections.IEnumerable)kind.Value!)
+                    found.Add($"{(Of(one, "_delegate") as Delegate)?.Method.DeclaringType?.Name} on {Of(one, "_syncContext")?.GetType().Name}");
+        return found;
+    }
+
     /// <summary>The whole app, with its tray icon and the bar up: does it go on when the screen changes?</summary>
     private static async Task ScreenChanges(Action<string, bool, string> check, Action<string> note)
     {
         var (ui, id) = (System.Windows.Threading.Dispatcher.CurrentDispatcher, GetCurrentThreadId());
         var app = new Controller(ui) { Quiet = true }; app.Start(); await Task.Delay(2000);
+        await TrayMenu(app, check);
         const int changes = 12; var (asleep, refused) = (0, 0);
         try
         {
