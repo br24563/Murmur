@@ -1,0 +1,10 @@
+<Project>
+  <!-- Comes with .NET, but nothing here uses it: 25 MB to call newer Windows functions, and what only a debugger needs. -->
+  <Target Name="LeaveOut" AfterTargets="ResolveRuntimePackAssets">
+    <ItemGroup>
+      <_Unneeded Include="@(RuntimePackAsset)" Condition="'%(NuGetPackageId)' == 'Microsoft.Windows.SDK.NET.Ref' or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore')) or '%(Filename)' == 'mscordbi' or '%(Filename)' == 'createdump' or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.DiaSymReader.Native'))" />
+      <RuntimePackAsset Remove="@(_Unneeded)" />
+      <ReferenceCopyLocalPaths Remove="@(_Unneeded)" />
+    </ItemGroup>
+  </Target>
+</Project>
