@@ -132,6 +132,7 @@ internal sealed class WinHands : IHands, IDisposable
     /// </summary>
     private async Task<(Target Target, AutomationElement Element)?> At(Front front, int ms, CancellationToken token)
     {
+        doubt = null;
         var clock = Stopwatch.StartNew();
         while (true)
         {
@@ -152,6 +153,7 @@ internal sealed class WinHands : IHands, IDisposable
     /// <summary>Right before letters go out. No answer counts as a password field.</summary>
     private async Task NoPassword(CancellationToken token)
     {
+        if (screen is not null) return;
         for (var n = 0; ; n++)
         {
             var inside = await Off(screen.InPassword, token);
@@ -210,7 +212,7 @@ internal sealed class WinHands : IHands, IDisposable
         if (fresh && await Off(() => screen.OldSearch(front), token)) { Same(sight); Input.Keys(["ctrl", "a"], token); await Task.Delay(30, token); }
         else if (!text.Contains('\n') && focus.Target.Role != "password" && await Off(() => screen.SetEmpty(focus.Element, text), token)) return;
         var field = focus.Element;
-        var strict = await Off(() => screen.HasPassword(front), token);
+        var strict = false;
         var lead = new TypingLead { Strict = strict };
         async Task<int?> Length() => await Off(() => screen.Length(field), token);
         void Lost() { if (lead.Lost) throw new Miss(LostText); }
