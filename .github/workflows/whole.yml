@@ -6,10 +6,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        src: [before]
-        by: [events]
+        src: [after]
+        by: [quit, crash]
         menu: [opened]
-        machine: [windows-latest, windows-latest 2, windows-latest 3, windows-11-arm]
+        machine: [windows-latest, windows-11-arm]
     runs-on: ${{ startsWith(matrix.machine, 'windows-latest') && 'windows-latest' || 'windows-11-arm' }}
     timeout-minutes: 12
     env: { HUNT_MENU: "${{ matrix.menu }}", HUNT_BY: "${{ matrix.by }}", QUIET: "--startup" }
@@ -17,12 +17,12 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: tools }
       - uses: actions/checkout@v4
-        with: { path: app, ref: "${{ matrix.src == 'before' && 'dc36b731f860c786637d069b9f783ce023ef6857' || 'ede60d948f7df1fa8d42d26afa031c64704efffb' }}" }
+        with: { path: app, ref: "${{ matrix.src == 'before' && 'dc36b731f860c786637d069b9f783ce023ef6857' || 'f62279a504970138b8931f0b186ea0e0abb5578d' }}" }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - shell: bash
         run: |
-          cp tools/hunt/Whole.cs app/src/Murmur.App/; cp tools/hunt/run.ps1 app/
+          cp tools/hunt/Quit.cs app/src/Murmur.App/; cp tools/hunt/run.ps1 app/
           cd app; sed -i 's/=> main.Start();/=> { main.Start(); Whole.Start(app.Dispatcher, main); };/' src/Murmur.App/Program.cs; sed -i '0,/        AppDomain.CurrentDomain.Unh/s//        if (args is ["--change", var way]) return Whole.Event(way);\n        AppDomain.CurrentDomain.Unh/' src/Murmur.App/Program.cs; grep -c Whole.Start src/Murmur.App/Program.cs
           if [ ${{ matrix.src }} = nostir ]; then sed -i 's/ Native.Stir();/ { }/' src/Murmur.App/Controller.cs; grep -c "Stir" src/Murmur.App/Controller.cs && exit 1; fi
           dotnet publish src/Murmur.App -c Release -r ${{ startsWith(matrix.machine, 'windows-latest') && 'win-x64' || 'win-arm64' }} --self-contained true -o out/Murmur
