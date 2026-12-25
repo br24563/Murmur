@@ -40,6 +40,8 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         public readonly List<string> History = [], Searched = [];
         public string? Said;
         public bool Retyped, Doubted;
+        /// <summary>The last step can have moved the keyboard, from this control.</summary>
+        public (bool Can, Target? From) Moved;
     }
 
     /// <summary>Cancel the token to stop. That also ends an open question.</summary>
@@ -176,7 +178,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                         case Step.Say s: job.Said = s.Text; Show(s.Text); break;
                         default:
                             moved = true;
-                            selected = step is Step.Click k && place.Targets[k.N - 1].Role == "row" ? place.Targets[k.N - 1] : null;
+                            selected = step is Step.Click k && place.Targets[k.N - 1].Role is "row" or "listitem" ? place.Targets[k.N - 1] : null;
                             try
                             {
                                 if (await Perform(job, step, step is Step.Open or Step.Web ? null : place) is { } did) history.Add(did); else again = true;
@@ -271,11 +273,16 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         {
             case Step.Click c:
                 var target = At(c.N, sight);
+                job.Moved = (true, await hands.Focus(token));
                 return await Click(c.N - 1, sight, token) ? $"clicked {target.Role} {Prompt.Quote(target.Label, 50)}" : null;
             case Step.Type t:
             {
+                t = t with { Text = t.Text.Replace("\r\n", "\n").Replace('\r', '\n') };
+                // Browsers say late that Tab moved the keyboard, so what follows it could land in a password field.
+                if (t.Text.Contains('\t')) throw new Miss("A Tab inside text can jump into another field. Type into each field by its number.");
                 if (t.N is { } n)
                 {
+                    job.Moved = default;
                     var field = At(n, sight);
                     if (Safety.Secret(field)) throw new Halt(Safety.NoPassword);
                     if (await hands.Focus(token) != field)
@@ -284,22 +291,37 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                         for (var k = 0; k < 25 && (await hands.Focus(token))?.Role != field.Role; k++) await hands.Pause(15, token);
                     }
                 }
-                var focus = await hands.Focus(token);
+                var focus = await Settled(job);
                 if (focus is null || !(focus.IsField || focus.Role == "password")) throw new Miss("Click into a text field first.");
                 if (!job.Retyped && Step.Retypes(t.Text, focus, job.Searched))
                 {
                     job.Retyped = true;
                     return $"skipped typing {Prompt.Quote(t.Text, 40)}: it is already searched. The results may still be loading, so click the result by its name";
                 }
-                await Checked(Safety.Check(step, null, focus, sight.Exe, new([], [], Before(sight))), null, focus, sight, token);
+                await Checked(Safety.Check(t, null, focus, sight.Exe, new([], [], Before(sight))), null, focus, sight, token);
                 Front(sight, token);
                 Typed(sight, t.Text);
-                await hands.Type(t.Text, sight, job.History.LastOrDefault()?.StartsWith("typed", StringComparison.Ordinal) != true, token);
+                var fresh = job.History.LastOrDefault()?.StartsWith("typed", StringComparison.Ordinal) != true;
+                // A line break can move the keyboard as well. If the first one does not, the field takes several lines.
+                var first = t.Text.IndexOf('\n') + 1;
+                if (first > 0 && t.Text[first..].Trim().Length > 0)
+                {
+                    await hands.Type(t.Text[..first], sight, fresh, token);
+                    job.Moved = (true, focus);
+                    var now = await Settled(job);
+                    if (now is not null && Safety.Secret(now)) throw new Halt(Safety.NoPassword);
+                    if (now?.Role != focus.Role || now.Label != focus.Label) throw new Miss("The line break moved the cursor, so I typed only the first line.");
+                    Front(sight, token);
+                    await hands.Type(t.Text[first..], sight, false, token);
+                }
+                else await hands.Type(t.Text, sight, fresh, token);
+                if (first > 0) job.Moved = (true, focus);
                 return $"typed {Text.Count(t.Text)} characters";
             }
             case Step.Key k:
             {
-                var focus = await hands.Focus(token);
+                // These go to the control that has the keyboard, so it must be known where that is.
+                var focus = k.Keys[^1] is "return" or "space" or "delete" or "forwarddelete" || k.Keys[^1].Length == 1 ? await Settled(job) : await hands.Focus(token);
                 var combo = string.Join("+", k.Keys);
                 // One key at a time spells a command too.
                 var letter = k.Keys.Count == 1 && focus?.IsField == true ? k.Keys[0] switch { "space" => " ", "delete" => "\b", { Length: 1 } c => c, _ => null } : null;
@@ -318,6 +340,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 if (letter is not null) Typed(sight, letter);
                 Front(sight, token);
                 await hands.Press(k.Keys, token);
+                if (k.Keys[^1] is "tab" or "return" or "escape" || k.Keys.Contains("alt")) job.Moved = (true, focus);
                 return "pressed " + string.Join("+", k.Keys);
             }
             case Step.Scroll s:
@@ -325,6 +348,27 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 return await hands.Scroll(s.Lines, sight, token) ? $"scrolled {s.Lines}" : $"scrolled {s.Lines}, but the page did not move: that is its end";
         }
         return null;
+    }
+
+    /// <summary>
+    /// Where the keyboard is. After a step that can move it, the answer is trusted once it has changed and held still, or has stayed for 0.6 s:
+    /// apps report a move late, and until then name the old field.
+    /// </summary>
+    private async Task<Target?> Settled(Job job)
+    {
+        var (can, from) = job.Moved;
+        job.Moved = default;
+        var now = await hands.Focus(job.Token);
+        if (!can) return now;
+        for (var n = 0; n < 6 && Safety.Same(now, from); n++) { await hands.Pause(100, job.Token); now = await hands.Focus(job.Token); }
+        for (var n = 0; n < 5 && !Safety.Same(now, from); n++)
+        {
+            await hands.Pause(100, job.Token);
+            var again = await hands.Focus(job.Token);
+            if (Safety.Same(now, again)) break;
+            now = again;
+        }
+        return now;
     }
 
     private static Target At(int n, Sight sight) => n >= 1 && n <= sight.Targets.Count ? sight.Targets[n - 1] : throw new Miss("That control is not on the list.");

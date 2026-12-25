@@ -266,9 +266,44 @@ public class SafetyTests
         }
     }
 
-    [Fact] public async Task ATabInTextAsks()
+    [Fact] public async Task ATabInTextIsNotTyped()
     {
-        var (_, b) = await Plan(_ => { }, "type \"one\\ttwo\"", "done"); Assert.Single(b.Questions);
+        // Seen in Chrome: after "anna", Tab, the letters went into the password field, because the browser reports the move late.
+        var (end, b) = await Plan(_ => { }, "type \"anna\\tabc123\"", "done");
+        Assert.Equal(Done(), end); Assert.Empty(b.PC.Log); Assert.Empty(b.Questions); Assert.Contains("Type into each field by its number", b.Brain.Turns[^1]);
+        Assert.True(Safety.Check(new Step.Type(null, "a\tb"), null, Field("Name"), Browser) is Verdict.Deny);
+    }
+
+    [Theory, InlineData("key tab"), InlineData("key return"), InlineData("click 1 \"Continue\""), InlineData("type \"anna\\nabc123\"")]
+    public async Task FocusThatMovesLateIsWaitedFor(string first)
+    {
+        foreach (var next in new[] { "type \"abc123\"", "key a" })
+        {
+            var (end, b) = await Plan(b =>
+            {
+                b.PC.Focused = Field("User name"); b.PC.Targets = [Button("Continue")];
+                b.PC.After = _ => b.PC.Later(400, () => b.PC.Focused = new("password", "Password"));
+            }, first, next, "done");
+            Assert.True(Failed("I never type into password fields.") == end, $"{first}, {next}: {end}");
+            Assert.DoesNotContain(b.PC.Log, l => l.Contains("abc123", StringComparison.Ordinal) || l == "key a");
+        }
+    }
+
+    [Fact] public async Task ALineBreakThatMovesTheCursorEndsTheTyping()
+    {
+        var (_, b) = await Plan(b => b.PC.After = _ => b.PC.Later(300, () => b.PC.Focused = Field("Search the site")), "type \"one\\ntwo\"", "done");
+        Assert.Equal(["type one\n"], b.PC.Log);
+    }
+
+    [Fact] public async Task AFormCanStillBeFilled()
+    {
+        var b = new Bench([["type 1 \"Anna\"", "type 2 \"Prague\"", "key tab", "type \"110 00\"", "done"]]);
+        b.PC.Targets = [Field("Name"), Field("City"), Field("Postcode")]; b.PC.After = s => { if (s == "key tab") b.PC.Later(200, () => b.PC.Focused = Field("Postcode")); };
+        Assert.Equal(Done(), await b.Run("fill in my address")); Assert.Empty(b.Questions);
+        Assert.Equal(["click Name", "type Anna", "click City", "type Prague", "key tab", "type 110 00"], b.PC.Log);
+        // Several lines in one field arrive whole.
+        var (end, c) = await Plan(_ => { }, "type \"one\\ntwo\\nthree\"", "done");
+        Assert.Equal(Done(), end); Assert.Equal("one\ntwo\nthree", string.Concat(c.PC.Log.Select(l => l["type ".Length..])));
     }
 
     [Fact] public async Task ReturnOnADangerousLineIsRefused()
@@ -313,7 +348,7 @@ public class SafetyTests
                 b.PC.Held = [(Field("To"), "anna@example.com"), (new("textarea", "Body"), new string('x', 80))];
                 b.Then = () => change(b);
                 await b.Run("go on with it");
-                Assert.True(b.Questions.Count == 1 && b.PC.Log.Count == (what == "nothing" ? 1 : 0), $"{step}, {what}");
+                Assert.True(b.Questions.Count == 1 && b.PC.Log.Count == (what != "nothing" ? 0 : step.StartsWith("type", StringComparison.Ordinal) ? 2 : 1), $"{step}, {what}");
             }
         }
     }

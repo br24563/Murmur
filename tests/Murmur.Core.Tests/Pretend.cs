@@ -43,7 +43,10 @@ internal sealed class PretendPC : IHands
     public FoundApp? Find(string name) => Apps.GetValueOrDefault(name.ToLowerInvariant());
     public Task Open(FoundApp a, CancellationToken t) { App = a.Name; Exe = a.Exe ?? "explorer.exe"; return Did("open " + a.Name); }
     public Task OpenPage(Uri page, CancellationToken t) => Did("page " + page.AbsoluteUri);
-    public Task Pause(int ms, CancellationToken t) { t.ThrowIfCancellationRequested(); Pauses.Add(ms); return Task.CompletedTask; }
+    public Task Pause(int ms, CancellationToken t) { t.ThrowIfCancellationRequested(); Pauses.Add(ms); if (late is { } l && (late = (l.Left - ms, l.Do)).Value.Left <= 0) { late = null; l.Do(); } return Task.CompletedTask; }
+    /// <summary>Something that shows only after a while, as a browser reports a moved keyboard late.</summary>
+    public void Later(int ms, Action act) => late = (ms, act);
+    private (int Left, Action Do)? late;
     private Task Did(string s) { Log.Add(s); After(s); return Task.CompletedTask; }
 
     public void Install(string name, string exe) => Apps[name.ToLowerInvariant()] = new(name, exe, true);

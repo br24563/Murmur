@@ -221,10 +221,19 @@ public class RunnerTests
         Assert.Equal(Failed("I was not getting any further, so I stopped."), await b.Run("find the end of this")); Assert.True(b.PC.Log.Count <= 8);
     }
 
-    [Fact] public async Task ARowThatOnlyGotSelectedIsNotDone()
+    [Fact] public async Task AMarkFromTheListIsPartOfTheName()
+    {
+        foreach (var (name, on, clicks) in new[] { ("Night light (off)", false, 1), ("Night light (on)", true, 1), ("Night light (on)", false, 0), ("Night light off", false, 0), ("Night light (off) now", false, 0) })
+        {
+            var b = new Bench([[$"click 1 \"{name}\"", "done"], ["done"]]); b.PC.Targets = [new("checkbox", "Night light", on)];
+            await b.Run("change the night light"); Assert.True(b.PC.Log.Count == clicks, name);
+        }
+    }
+
+    [Theory, InlineData("row"), InlineData("listitem")] public async Task ARowThatOnlyGotSelectedIsNotDone(string role)
     {
         var b = new Bench([["click 1 \"Trip plan\"", "done"], ["click 1 \"Trip plan\"", "done"]]);
-        b.PC.Targets = [new("row", "Trip plan")];
+        b.PC.Targets = [new(role, "Trip plan")];
         Assert.Equal(Failed("I clicked “Trip plan”, but nothing opened."), await b.Run("open the trip plan and show it"));
     }
 }
