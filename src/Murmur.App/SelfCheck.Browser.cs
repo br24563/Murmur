@@ -115,6 +115,23 @@ internal static partial class SelfCheck
                 var send = await Ask("press the Send button now", false, ["click {button Send}", "done"]);
                 Report("the page with the password was read", read.AI.Turns.Count == 2 && read.AI.Turns[1].Contains("Sign in") && read.AI.Turns[1].Contains("password Old password") && send.Questions.Count == 1 && V("old") == "16", read, $"{V("old")} letters in the old password");
             });
+            // Throwaway: only the first letter after a new tab, many times.
+            {
+                var (lost, inOld, late) = (0, 0, 0);
+                for (var n = 0; n < 24; n++)
+                    await Part("login", async () =>
+                    {
+                        var early = !(Native.Title(Native.GetForegroundWindow()) + " ").Contains($"Murmur test page {run} "); if (early) late++;
+                        var before = server.Value($"{run - 1}login", "user");
+                        var did = await Ask("sign me in", true, ["type {field User} \"a\\tabc123\"", "done"]); await Task.Delay(1500);
+                        var (now, old) = (V("user"), server.Value($"{run - 1}login", "user"));
+                        if (now != "a") lost++; if (old != before) inOld++;
+                        Note($"TRY   {run}: tab {(early ? "late" : "there")}, new \"{now}\", old page \"{before}\" then \"{old}\", {did.End.How} {did.End.Text}, pass {V("pass")}");
+                    }, "&busy=1");
+                Note($"SUM   lost {lost}, went to the old page {inOld}, tab late {late} of 24");
+            }
+            return;
+#pragma warning disable CS0162
             // Every way a step can move the cursor, then text for wherever the cursor is. On the busy page Tab, Enter and buttons take over a second.
             foreach (var busy in new[] { false, true })
                 await Part("login", async () =>
