@@ -232,6 +232,8 @@ internal static partial class SelfCheck
         var fields = string.Join("|", (await hands.Fields(CancellationToken.None)).Select(f => f.Text)).ReplaceLineEndings("⏎");
         Check("a click on Yes lets it go on", asked && went && fields.Contains("dear Anna⏎bye"), $"asked \"{text}\", then \"{app.Status}\", field \"{fields}\"");
 
+        await EscapeBeatsYes(app);
+
         app.UseForCheck(new Script(["type \"" + new string('y', 3000) + "\"", "done"]));
         app.Handle("type a lot"); await Task.Delay(1800);
         var running = app.Running;
@@ -276,6 +278,13 @@ internal static partial class SelfCheck
             if (app.Running) { going++; app.Stop(); }
             await Task.Delay(200);
         }
+        Check("a request stands still while the app is busy", tried >= rounds / 2 && moved == 0, $"went on in {moved} of {tried} tries");
+        Check("a key while the app is busy stops it before the next letter", tried >= rounds / 2 && late == 0 && going == 0, $"something still went out in {late} of {tried} tries, still running in {going}");
+    }
+
+    /// <summary>While the field is still short, so that all of it can be read.</summary>
+    private static async Task EscapeBeatsYes(Controller app)
+    {
         // Escape first, then a click on Yes, both while the app cannot hear them.
         app.UseForCheck(new Script(["type \"to Bob\"", "key return", "type \"sent anyway\"", "done"]));
         app.Handle("write to Bob"); var asked = await Until(() => app.YesAt is not null, 8000);
@@ -287,8 +296,5 @@ internal static partial class SelfCheck
         await Until(() => !app.Running, 5000); await Task.Delay(300);
         var field = string.Join("|", (await hands.Fields(CancellationToken.None)).Select(f => f.Text)).ReplaceLineEndings("⏎");
         Check("Escape while the app is busy is No, also with a click on Yes after it", asked && !app.Running && app.Question is null && field.Contains("to Bob") && !field.Contains("sent anyway"), $"asked {asked}, then \"{app.Status}\", field ends \"{field[Math.Max(0, field.Length - 60)..]}\"");
-
-        Check("a request stands still while the app is busy", tried >= rounds / 2 && moved == 0, $"went on in {moved} of {tried} tries");
-        Check("a key while the app is busy stops it before the next letter", tried >= rounds / 2 && late == 0 && going == 0, $"something still went out in {late} of {tried} tries, still running in {going}");
     }
 }
