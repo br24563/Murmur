@@ -96,8 +96,10 @@ internal static class DeviceCheck
         HookProc spy = (code, w, l) => { var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(l); if (k.dwExtraInfo != Input.Tag) raw.Add($"{k.vkCode:x}/{k.scanCode:x}"); return CallNextHookEx(0, code, w, l); };
         hooks.SetKey("rightalt"); await Task.Delay(300); seen.Clear();
         var hook = SetWindowsHookExW(WH_KEYBOARD_LL, spy, GetModuleHandleW(null), 0);
-        Key(0xA5, false, 0x38, true); await Task.Delay(400); for (var n = 0; n < 10; n++) { Key(0xA5, false, 0x38, true); await Task.Delay(40); }
-        Key(0xA5, true, 0x38, true); await Task.Delay(500);
+        // By scan code alone, as a keyboard does: then Windows asks the layout what the key means.
+        void Scan(bool up) => SendInput(1, [new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = 0x38, dwFlags = 0x8 | KEYEVENTF_EXTENDEDKEY | (up ? KEYEVENTF_KEYUP : 0) } } }], Marshal.SizeOf<INPUT>());
+        Scan(false); await Task.Delay(400); for (var n = 0; n < 10; n++) { Scan(false); await Task.Delay(40); }
+        Scan(true); await Task.Delay(500);
         UnhookWindowsHookEx(hook); GC.KeepAlive(spy);
         check("Windows sends its own left Ctrl with right Alt", raw.Contains("a2/21d"), $"layout {german:x}, keys {string.Join(" ", raw.Distinct())}");
         check("right Alt works on layouts with AltGr", Seen() == "down up", Seen());
@@ -156,7 +158,7 @@ internal static class DeviceCheck
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
         var other = modes.Where(m => m.Height != now.Height && m.Height >= 600 && m.Bits == now.Bits).OrderBy(m => m.Height).FirstOrDefault();
         note($"screen {now.Width}x{now.Height}, other sizes: {string.Join(" ", modes.Select(m => $"{m.Width}x{m.Height}").Distinct())}");
-        if (other.Height == 0) note("NOT TESTED  the screen has only one size here");
+        if (other.Height == 0 || Environment.GetEnvironmentVariable("MURMUR_CHECK_SCREEN") != "1") note("NOT TESTED  a screen that changes size: not asked for, or it has only one size");
         else
         {
             other.Fields = 0x80000 | 0x100000;
