@@ -91,8 +91,9 @@ internal static partial class SelfCheck
     {
         try
         {
-            using var image = new System.Drawing.Bitmap(Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN), Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN));
-            using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN), Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN), 0, 0, image.Size);
+            var b = System.Windows.Forms.SystemInformation.VirtualScreen;
+            using var image = new System.Drawing.Bitmap(b.Width, b.Height);
+            using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(b.Left, b.Top, 0, 0, image.Size);
             image.Save(Path.Combine(folder, name + ".png"));
         }
         catch (Exception e) { Note("no picture: " + e.Message); }
@@ -275,6 +276,18 @@ internal static partial class SelfCheck
             if (app.Running) { going++; app.Stop(); }
             await Task.Delay(200);
         }
+        // Escape first, then a click on Yes, both while the app cannot hear them.
+        app.UseForCheck(new Script(["type \"to Bob\"", "key return", "type \"sent anyway\"", "done"]));
+        app.Handle("write to Bob"); var asked = await Until(() => app.YesAt is not null, 8000);
+        if (app.YesAt is { } at)
+        {
+            Thread.Sleep(50); keybd_event(0x1B, 0, 0, 0); keybd_event(0x1B, 0, 2, 0); Thread.Sleep(150);
+            SetCursorPos((int)at.X, (int)at.Y); mouse_event(0x2, 0, 0, 0, 0); mouse_event(0x4, 0, 0, 0, 0); Thread.Sleep(150);
+        }
+        await Until(() => !app.Running, 5000); await Task.Delay(300);
+        var field = string.Join("|", (await hands.Fields(CancellationToken.None)).Select(f => f.Text)).ReplaceLineEndings("⏎");
+        Check("Escape while the app is busy is No, also with a click on Yes after it", asked && !app.Running && app.Question is null && field.Contains("to Bob") && !field.Contains("sent anyway"), $"asked {asked}, then \"{app.Status}\", field ends \"{field[Math.Max(0, field.Length - 60)..]}\"");
+
         Check("a request stands still while the app is busy", tried >= rounds / 2 && moved == 0, $"went on in {moved} of {tried} tries");
         Check("a key while the app is busy stops it before the next letter", tried >= rounds / 2 && late == 0 && going == 0, $"something still went out in {late} of {tried} tries, still running in {going}");
     }
