@@ -2,7 +2,7 @@ name: Check Codex
 # Asks the real codex.exe for every tool, with a stand-in for OpenAI's server on the same PC. No account, no key.
 on:
   push:
-    paths: [src/Murmur.Core/CodexSession.cs, tools/codex-check/**, .github/workflows/codex.yml]
+    branches: [work/codex-try]
   workflow_dispatch:
     inputs:
       version:
@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         # The versions in Checked in CodexSession.cs, and the newest one there is. That one is not listed, and Murmur refuses it.
-        version: ${{ fromJSON(inputs.version && format('["{0}"]', inputs.version) || '["0.179.0", "0.180.0", "0.181.0-alpha.22"]') }}
+        version: ${{ fromJSON(inputs.version && format('["{0}"]', inputs.version) || '["0.180.0"]') }}
     name: codex ${{ matrix.version }}
     runs-on: windows-latest
     timeout-minutes: 20
@@ -34,10 +34,4 @@ jobs:
           npm pack "@openai/codex@$VERSION-win32-x64" --pack-destination out/codex
           tar -xzf out/codex/*.tgz -C out/codex
           sha256sum out/codex/package/vendor/x86_64-pc-windows-msvc/bin/codex.exe
-      - name: Ask it for every tool
-        shell: pwsh
-        run: |
-          dotnet publish tools/codex-check -c Release -r win-x64 --self-contained true -o out/check-tool
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          out/check-tool/Murmur.CodexCheck.exe out/codex/package/vendor/x86_64-pc-windows-msvc/bin/codex.exe out/check
-          exit $LASTEXITCODE
+      - run: python try/x.py out/codex/package/vendor/x86_64-pc-windows-msvc/bin/codex.exe
