@@ -11,7 +11,8 @@ using Murmur.Core;
 
 namespace Murmur.App;
 
-internal sealed record Item(Target Target, AutomationElement Element);
+/// <param name="Page">It is on a web page, not in the browser's own bars.</param>
+internal sealed record Item(Target Target, AutomationElement Element, bool Page = false);
 
 internal sealed record Shot(Front Front, RectD Window, IReadOnlyList<Item> Items, bool Complete, double Ms)
 {
@@ -52,6 +53,8 @@ internal sealed class Screen : IDisposable
     private readonly CacheRequest cache;
     /// <summary>Only what the quick settle check needs: three properties, so each call to the app carries less.</summary>
     private readonly CacheRequest light;
+    /// <summary>Only whether it is a password field.</summary>
+    private readonly CacheRequest secret;
     private readonly ConditionBase controls;
     private readonly ITreeWalker walker;
     private readonly int self = Environment.ProcessId;
@@ -88,7 +91,7 @@ internal sealed class Screen : IDisposable
         cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
         foreach (var p in new[]
         {
-            e.ControlType, e.Name, e.BoundingRectangle, e.IsEnabled, e.IsOffscreen, e.HelpText, e.IsPassword, e.FrameworkId, e.AriaRole, e.AutomationId, e.ProcessId,
+            e.ControlType, e.Name, e.BoundingRectangle, e.IsEnabled, e.IsOffscreen, e.HelpText, e.IsPassword, e.FrameworkId, e.AriaRole, e.AriaProperties, e.AutomationId, e.ProcessId,
             toggleState, isSelected, lib.PatternAvailability.IsTogglePatternAvailable, lib.PatternAvailability.IsSelectionItemPatternAvailable,
             lib.PatternAvailability.IsInvokePatternAvailable,
         })
@@ -96,6 +99,8 @@ internal sealed class Screen : IDisposable
         walker = automation.TreeWalkerFactory.GetControlViewWalker();
         light = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
         foreach (var p in new[] { e.ControlType, e.Name, e.IsOffscreen, e.IsPassword, lib.Value.Value, toggleState, isSelected }) light.Add(p);
+        secret = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
+        secret.Add(e.IsPassword);
     }
 
     public void Dispose() => automation.Dispose();
@@ -152,7 +157,7 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("screen reader flag", e); }
     }
 
-    private readonly record struct Info(ControlType Type, string Name, RectD Box, bool Enabled, bool Offscreen, string Help, bool Password, string Framework, string Aria, string Id);
+    private readonly record struct Info(ControlType Type, string Name, RectD Box, bool Enabled, bool Offscreen, string Help, bool Password, string Framework, string Aria, string Id, bool Editable);
 
     /// <summary>One element's properties: from the cache inside a cache scope, else live.</summary>
     private static Info? Read(AutomationElement el)
@@ -163,7 +168,9 @@ internal sealed class Screen : IDisposable
             var r = p.BoundingRectangle.ValueOrDefault;
             return new Info(p.ControlType.ValueOrDefault, p.Name.ValueOrDefault ?? "", new RectD(r.X, r.Y, r.Width, r.Height),
                 p.IsEnabled.ValueOrDefault, p.IsOffscreen.ValueOrDefault, p.HelpText.ValueOrDefault ?? "", p.IsPassword.ValueOrDefault,
-                p.FrameworkId.ValueOrDefault ?? "", p.AriaRole.ValueOrDefault ?? "", p.AutomationId.ValueOrDefault ?? "");
+                p.FrameworkId.ValueOrDefault ?? "", p.AriaRole.ValueOrDefault ?? "", p.AutomationId.ValueOrDefault ?? "",
+                // A page can make any box writable without saying it is a text field. Only then does a group take more than one line.
+                p.ControlType.ValueOrDefault == ControlType.Group && (p.AriaProperties.ValueOrDefault ?? "").Contains("multiline=true"));
         }
         catch (Exception e) { Failed("read", e); return null; }
     }
@@ -232,6 +239,7 @@ internal sealed class Screen : IDisposable
         // The search role comes from the app or page's own role, never from a label. Safety relies on that.
         ControlType.Edit => i.Password ? "password" : i.Aria is "searchbox" ? "search" : "field",
         ControlType.Document => IsPage(i) ? null : i.Password ? "password" : "textarea",
+        ControlType.Group => i.Editable && IsPage(i) ? "textarea" : null,
         ControlType.TabItem => "tab",
         ControlType.ListItem => "listitem",
         ControlType.DataItem => "row",
@@ -259,7 +267,7 @@ internal sealed class Screen : IDisposable
         foreach (var node in nodes.Kids)
         {
             if (left-- <= 0 || TimedOut) break;
-            if (Read(node) is not { } i || i.Type == ControlType.Edit || i.Password) continue;
+            if (Read(node) is not { } i || i.Type == ControlType.Edit || i.Password || i.Editable) continue;
             if (i.Name.Trim() is { Length: > 0 } s) return s;
             var deeper = TextInside(Kids(node, nodes.Cached), ref left);
             if (deeper.Length > 0) return deeper;
@@ -296,7 +304,7 @@ internal sealed class Screen : IDisposable
     {
         var clock = Stopwatch.StartNew();
         timeouts = 0;
-        var found = new List<(AutomationElement El, Info Info, string Role, bool KidsCached)>();
+        var found = new List<(AutomationElement El, Info Info, string Role, bool KidsCached, bool Page)>();
         RectD frame;
         int index = 0, total;
         bool web = false, webReady = false;
@@ -307,36 +315,36 @@ internal sealed class Screen : IDisposable
             if (Root(front.Hwnd) is not { } root || Read(root) is not { } top) return null;
             frame = Empty(top.Box) ? new RectD(-1e6, -1e6, 2e6, 2e6) : top.Box;
             CheckCachedKids(root);
-            var queue = new List<(AutomationElement El, bool InWindow, ControlType Parent, bool IsRoot, bool KidsCached)>();
+            var queue = new List<(AutomationElement El, bool InWindow, ControlType Parent, bool IsRoot, bool KidsCached, bool Page)>();
             foreach (var popup in front.Popups())
-                if (Root(popup) is { } p) queue.Add((p, false, ControlType.Window, false, true));
-            queue.Add((root, true, ControlType.Unknown, true, true));
+                if (Root(popup) is { } p) queue.Add((p, false, ControlType.Window, false, true, false));
+            queue.Add((root, true, ControlType.Unknown, true, true, false));
             while (index < queue.Count && index < MostNodes && found.Count < MostItems && clock.ElapsedMilliseconds < walkMs && !TimedOut)
             {
-                var (node, inWindow, parent, isRoot, kidsCached) = queue[index++];
+                var (node, inWindow, parent, isRoot, kidsCached, page) = queue[index++];
                 if ((isRoot ? top : Read(node)) is not { } info) continue;
                 var box = info.Box;
                 // Scrolled away or outside the window: skip it and everything in it. Menus may hang outside.
                 if (inWindow && !isRoot && !Empty(box) && !Intersects(box, frame) && info.Type != ControlType.Menu) continue;
                 if (info.Framework is "Chrome" or "Gecko") web = true;
                 if (Role(info, parent) is { } role && box.Width > 2 && box.Height > 2 && info.Enabled && !info.Offscreen)
-                    found.Add((node, info, role, kidsCached));
-                if (Leaves.Contains(info.Type) || (info.Type == ControlType.Document && !IsPage(info))) continue;
+                    found.Add((node, info, role, kidsCached, page));
+                if (Leaves.Contains(info.Type) || info.Editable || (info.Type == ControlType.Document && !IsPage(info))) continue;
                 var kids = Kids(node, kidsCached);
                 if (info.Type == ControlType.Document && IsPage(info))
                 {
-                    web = true;
+                    web = page = true;
                     if (kids.Kids.Length > 0) webReady = true;
                 }
-                foreach (var k in kids.Kids.Take(400)) queue.Add((k, inWindow && info.Type != ControlType.Menu, info.Type, false, kids.Cached));
+                foreach (var k in kids.Kids.Take(400)) queue.Add((k, inWindow && info.Type != ControlType.Menu, info.Type, false, kids.Cached, page));
             }
             total = queue.Count;
             // Labels may need the text inside a control; check marks come from the cache. Both inside the same clock.
-            foreach (var (el, info, role, kidsCached) in found)
+            foreach (var (el, info, role, kidsCached, page) in found)
             {
                 var deep = clock.ElapsedMilliseconds < budgetMs && !TimedOut;
                 var label = Label(el, info, role, kidsCached, deep);
-                items.Add(new Item(new Target(role, label, role is "checkbox" or "radio" ? Checked(el, role) : null, info.Box), el));
+                items.Add(new Item(new Target(role, label, role is "checkbox" or "radio" ? Checked(el, role) : null, info.Box), el, page));
             }
         }
         return new Shot(front, frame, items, index == total && !TimedOut, clock.Elapsed.TotalMilliseconds) { Web = web, WebReady = webReady };
@@ -356,6 +364,20 @@ internal sealed class Screen : IDisposable
             return (new Target(role, Label(el, info, role), Checked(el, role), info.Box), el);
         }
         catch (Exception e) { Native.Log("focus", e); return null; }
+    }
+
+    /// <summary>Whether the cursor is in a password field. Null when Windows does not say, which must count as yes. One call to the app, for a check before every group of letters.</summary>
+    public bool? InPassword()
+    {
+        try { using (secret.Activate()) return automation.FocusedElement() is { } el ? el.Properties.IsPassword.Value : null; }
+        catch (Exception e) { Native.Log("password check", e); return null; }
+    }
+
+    /// <summary>The window has a password field anywhere, also scrolled away. True when it cannot be told.</summary>
+    public bool HasPassword(Front front)
+    {
+        try { return automation.FromHandle(front.Hwnd).FindFirstDescendant(new PropertyCondition(automation.PropertyLibrary.Element.IsPassword, true)) is not null; }
+        catch (Exception e) { Native.Log("password search", e); return true; }
     }
 
     /// <summary>The same control read again, so a stale or renamed control never gets a click.</summary>
@@ -436,12 +458,15 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("set value", e); return false; }
     }
 
-    /// <summary>The text fields of a look with what they hold, to show the owner before a send. Never password fields.</summary>
+    /// <summary>
+    /// The text fields of a look with what they hold, to show the owner before a send. Never password fields, and in a browser only those
+    /// of the page: the address bar is no message.
+    /// </summary>
     public List<(Target Field, string Text)> Fields(Shot shot)
     {
         var output = new List<(Target, string)>();
         timeouts = 0;
-        foreach (var it in shot.Items.Where(i => i.Target.IsField).Take(12))
+        foreach (var it in shot.Items.Where(i => i.Target.IsField && (i.Page || !shot.WebReady)).Take(12))
         {
             if (TimedOut) break;
             try
@@ -453,6 +478,38 @@ internal sealed class Screen : IDisposable
             catch (Exception e) { Failed("fields", e); }
         }
         return output;
+    }
+
+    /// <summary>How much a field holds, or null when it does not tell. Never asked of a password field.</summary>
+    public int? Length(AutomationElement el)
+    {
+        try
+        {
+            if (el.Patterns.Value.TryGetPattern(out var v) && v.Value.ValueOrDefault is { Length: > 0 } text) return text.Length;
+            if (!el.Patterns.Text.TryGetPattern(out var t)) return v is null ? null : 0;
+            // An empty field of a page can hold a line break or a stand-in for something that is not text.
+            var all = t.DocumentRange.GetText(100_000);
+            return all.Trim('\uFFFC', '\r', '\n').Length == 0 ? 0 : all.Length;
+        }
+        catch (Exception e) { Native.Log("length", e); return null; }
+    }
+
+    /// <summary>How much of a field is selected, 0 when it does not tell.</summary>
+    public int Selected(AutomationElement el)
+    {
+        try { return el.Patterns.Text.TryGetPattern(out var t) ? t.GetSelection().Sum(r => r.GetText(100_000).Length) : 0; }
+        catch (Exception e) { Native.Log("selection", e); return 0; }
+    }
+
+    /// <summary>What Enter and Tab do in a field: a page's field for one line hands Enter to the page, and only a field for more lines keeps the cursor.</summary>
+    public (bool Web, bool Lines) Kind(AutomationElement el)
+    {
+        try
+        {
+            var web = Read(el) is { } i && IsPage(i);
+            return (web, web ? (el.Properties.AriaProperties.ValueOrDefault ?? "").Contains("multiline=true") : el.Properties.ControlType.ValueOrDefault == ControlType.Document);
+        }
+        catch (Exception e) { Native.Log("field kind", e); return (true, false); }
     }
 
     /// <summary>The cursor is in a search field that still holds an earlier search.</summary>
@@ -556,7 +613,7 @@ internal sealed class Screen : IDisposable
             {
                 var (node, cached) = stack.Pop();
                 count++;
-                if (Read(node) is not { } info || info.Password || info.Type is ControlType.Edit or ControlType.ComboBox or ControlType.Menu) continue;
+                if (Read(node) is not { } info || info.Password || info.Editable || info.Type is ControlType.Edit or ControlType.ComboBox or ControlType.Menu) continue;
                 if (count > 1 && !Empty(info.Box) && !Intersects(info.Box, frame)) continue;
                 Add(info.Name); Add(info.Help);
                 var kids = Kids(node, cached);
