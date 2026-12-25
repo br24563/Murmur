@@ -174,8 +174,8 @@ internal sealed class WinHands : IHands, IDisposable
     {
         if (!shots.TryGetValue(sight.Id, out var shot) || index >= shot.Items.Count) return false;
         var item = shot.Items[index];
-        // Chrome and Edge ignore a click in the first half second of a dialog, in case it was meant for what is under it.
-        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && Native.ClassName(shot.Front.Hwnd).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal) && 600 - (Environment.TickCount64 - seen) is > 0 and var left)
+        // Chrome ignores a click in the first half second of a dialog, in case it was meant for what is under it.
+        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && 600 - (Environment.TickCount64 - seen) is > 0 and var left)
             await Task.Delay((int)left, token);
         var now = await Off(() => screen.Current(item.Element), token);
         if (now is null || !SameKind(now.Role, item.Target.Role) || now.Label != item.Target.Label) return false;
@@ -215,7 +215,8 @@ internal sealed class WinHands : IHands, IDisposable
         async Task<int?> Length() => await Off(() => screen.Length(field), token);
         void Lost() { if (lead.Lost) throw new Miss(LostText); }
         await NoPassword(token);
-        lead.Restart(0, await Length(), Environment.TickCount64); Lost();
+        // Text that is selected goes when the first letter arrives.
+        lead.Restart(0, await Length() - await Off(() => screen.Selected(field), token), Environment.TickCount64); Lost();
         await Input.Type(text, async () => { await NoPassword(token); token.ThrowIfCancellationRequested(); Same(sight); }, async (key, sent) =>
         {
             // Enter and Tab can move the cursor, for example into a password field.

@@ -23,6 +23,13 @@ public class WindowsRulesTests
         var silent = new TypingLead(); silent.Restart(0, null, 0); Assert.False(silent.Behind(500, null, 1));
     }
 
+    [Fact] public void ReplacingASelectionIsNoBacklog()
+    {
+        var lead = new TypingLead(); lead.Restart(0, 1000, 0);
+        Assert.True(lead.Behind(32, 20, 10)); Assert.True(lead.Behind(32, 32, 20));   // still arriving
+        Assert.False(lead.Behind(32, 32, 130)); Assert.False(lead.Behind(64, 64, 140)); Assert.True(lead.Behind(96, 70, 150));
+    }
+
     [Fact] public void ANewFieldCountsFromItsOwnStart()
     {
         var lead = new TypingLead(); lead.Restart(0, 0, 0); lead.Restart(40, 500, 0);

@@ -486,9 +486,19 @@ internal sealed class Screen : IDisposable
         try
         {
             if (el.Patterns.Value.TryGetPattern(out var v) && v.Value.ValueOrDefault is { Length: > 0 } text) return text.Length;
-            return el.Patterns.Text.TryGetPattern(out var t) ? t.DocumentRange.GetText(100_000).Length : v is null ? null : 0;
+            if (!el.Patterns.Text.TryGetPattern(out var t)) return v is null ? null : 0;
+            // An empty field of a page can hold a line break or a stand-in for something that is not text.
+            var all = t.DocumentRange.GetText(100_000);
+            return all.Trim('\uFFFC', '\r', '\n').Length == 0 ? 0 : all.Length;
         }
         catch (Exception e) { Native.Log("length", e); return null; }
+    }
+
+    /// <summary>How much of a field is selected, 0 when it does not tell.</summary>
+    public int Selected(AutomationElement el)
+    {
+        try { return el.Patterns.Text.TryGetPattern(out var t) ? t.GetSelection().Sum(r => r.GetText(100_000).Length) : 0; }
+        catch (Exception e) { Native.Log("selection", e); return 0; }
     }
 
     /// <summary>What Enter and Tab do in a field: a page's field for one line hands Enter to the page, and only a field for more lines keeps the cursor.</summary>
