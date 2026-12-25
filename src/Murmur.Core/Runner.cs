@@ -393,7 +393,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
     private async Task<bool> Click(int i, Sight sight, CancellationToken token)
     {
         var target = sight.Targets[i];
-        if (Safety.Check(new Step.Click(i + 1), target, null, sight.Exe) is not Verdict.Allow)
+        if (Safety.Check(new Step.Click(i + 1), target, null, sight.Exe) is not Verdict.Allow || Safety.BesideCancel(target, sight.Targets))
         {
             // Now it is worth a closer look: what the window says decides if it asks, and what the question tells.
             var (was, words) = (await hands.Look(token), await hands.Words(token));

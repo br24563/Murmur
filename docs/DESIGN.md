@@ -34,6 +34,9 @@ The engine only knows the `IHands` interface, so the tests run it against a pret
 11. Text typed in pieces, also key by key, is checked as one text.
 12. What is not known is not allowed: an unknown step is refused, an unknown kind of control asks.
 13. Everyday steps ask nothing. `SafetyTests.cs` has the list.
+14. A button or menu item whose whole name is not on the list of harmless names in `Words.cs` asks, in every language, and the question says that Murmur does not know what it does. Saying the name does not replace the Yes: an unknown name can be about money, a vote or a message.
+15. Links, menus of a window and list items mostly carry names of things, so unknown ones do not all ask. A short one asks when it sounds like an order ("Hire", "Count me in") and a link or list item when it is right beside a Cancel. Other links, rows, tabs, checkboxes and choices ask only for a risky word.
+16. A few names are free only in an app that a web page cannot pretend to be: a title after Play in a music player, Clear in the calculator, the cards in Windows Settings.
 
 `python3 tests/break_rules.py` breaks each safety rule on purpose, in a copy, and shows whether a test notices.
 

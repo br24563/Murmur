@@ -57,7 +57,7 @@ public class RunnerTests
 
     [Fact] public async Task FollowUpsKnowTheLastRequest()
     {
-        var b = new Bench([["click 1 \"Red\"", "done"], ["click 2 \"Blue\"", "done"]]);
+        var b = new Bench([["click 1 \"Red\"", "done"], ["click 2 \"Blue\"", "done"]]) { Answer = true };
         b.PC.Targets = [Button("Red"), Button("Blue")];
         await b.Run("make it colorful"); await b.Run("no, the other one");
         Assert.Contains("Owner: make it colorful | You: clicked button \"Red\"", b.Brain.Turns[^1]);
