@@ -76,6 +76,8 @@ internal sealed class Tray : IDisposable
         return stream is null ? Drawing.SystemIcons.Application : new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
     }
 
+    internal bool Ready => own is not null;
+
     /// <summary>For the check: opens the menu as a right click does, and closes it again.</summary>
     internal void ShowMenu(int ms) => own?.Post(_ =>
     {
@@ -87,7 +89,7 @@ internal sealed class Tray : IDisposable
     /// <summary>For the check: is the tray's own thread alive and answering?</summary>
     internal async Task<bool> Answers(int ms)
     {
-        if (!up.Wait(0) || own is not { } o) return false;
+        if (own is not { } o) return false;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); o.Post(_ => done.TrySetResult(), null);
         return await Task.WhenAny(done.Task, Task.Delay(ms)) == done.Task;
     }

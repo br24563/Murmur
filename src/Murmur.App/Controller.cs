@@ -322,8 +322,6 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     internal void UseForCheck(IBrain ai) { runner = new Runner(Hands, ai, ai); problem = null; }
     internal PointD? YesAt => Question is null || bar is not { Answerable: true } ? null : bar.YesAt;
 
-    internal Tray? TheTray => tray;
-
     public void RemoveTray() { tray?.Dispose(); tray = null; }
 
     public void Dispose()
