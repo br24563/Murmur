@@ -238,6 +238,8 @@ internal static partial class SelfCheck
         var stopped = await Until(() => !app.Running, 1500);
         Check("a firm mouse move stops it", running && stopped, $"running {running}, stopped {stopped}, says \"{app.Status}\"");
 
+        await WhileTheAppIsBusy(app);
+
         await Task.Delay(500);
         keybd_event(0xA3, 0, 1, 0); await Task.Delay(700);
         var (heard, said) = (app.Listening, app.Status);
@@ -246,5 +248,34 @@ internal static partial class SelfCheck
         Check("the talk key works", heard || said.Contains("microphone") || said.Contains("Speech is not set up"), $"listening {heard}, said \"{said}\", after letting go \"{app.Status}\"");
         app.Dispose();
         foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill();
+    }
+
+    /// <summary>
+    /// The UI thread is kept busy on purpose while a request types, as after a screen change or a slow window. The request must stand still
+    /// too, and a key of the owner in that time must be the end: not one more letter or key, also not one that was ready to go.
+    /// </summary>
+    private static async Task WhileTheAppIsBusy(Controller app)
+    {
+        const int rounds = 12; var (tried, moved, late, going) = (0, 0, 0, 0); var chance = new Random(1);
+        for (var n = 0; n < rounds; n++)
+        {
+            app.UseForCheck(new Script(["type \"" + new string('z', 3000) + "\"", "done"]));
+            Input.FirstSent = 0; app.Handle("type a lot");
+            if (!await Until(() => Input.FirstSent != 0, 8000)) { app.Stop(); await Task.Delay(300); continue; }
+            await Task.Delay(800 + chance.Next(150));   // past the time in which a key does not count yet
+            if (!app.Running) continue;
+            tried++;
+            // This blocks the UI thread, so all of it runs without it.
+            Input.FirstSent = 0; Thread.Sleep(300);
+            if (Input.FirstSent != 0) moved++;
+            keybd_event(0x7E, 0, 0, 0); keybd_event(0x7E, 0, 2, 0); Thread.Sleep(200);
+            Input.FirstSent = 0; Thread.Sleep(100);
+            await Task.Delay(700);
+            if (Input.FirstSent != 0) late++;
+            if (app.Running) { going++; app.Stop(); }
+            await Task.Delay(200);
+        }
+        Check("a request stands still while the app is busy", tried >= rounds / 2 && moved == 0, $"went on in {moved} of {tried} tries");
+        Check("a key while the app is busy stops it before the next letter", tried >= rounds / 2 && late == 0 && going == 0, $"something still went out in {late} of {tried} tries, still running in {going}");
     }
 }
