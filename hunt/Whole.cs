@@ -32,6 +32,13 @@ internal static class Whole
         new Thread(() => { try { Go(ui, app, id); } catch (Exception e) { Line("ERROR " + e); } Environment.Exit(0); }) { IsBackground = true }.Start();
     }
 
+    private static readonly string By = Environment.GetEnvironmentVariable("HUNT_BY") ?? "thread";
+    public static int Change(bool small)
+    {
+        var other = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Fields = 0x80000 | 0x100000, Width = 800, Height = 600 };
+        return small ? ChangeDisplaySettingsW(ref other, 0) : DisplayBack(0, 0);
+    }
+
     private static bool Runs(Action<Action> post) { using var done = new ManualResetEventSlim(); post(done.Set); return done.Wait(4000); }
 
     private static void Go(Dispatcher ui, Controller app, uint id)
@@ -54,8 +61,10 @@ internal static class Whole
         ui.BeginInvoke(() => app.Tell("Working on it. This is only a check, and it takes a moment.", false)); Thread.Sleep(400);
         for (var n = 0; n < 2; n++)
         {
-            var other = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Fields = 0x80000 | 0x100000, Width = 800, Height = 600 };
-            var got = n == 0 ? ChangeDisplaySettingsW(ref other, 0) : DisplayBack(0, 0);
+            var small = n == 0; var got = -99;
+            if (By == "ui") { using var made = new ManualResetEventSlim(); ui.BeginInvoke(() => { got = Change(small); made.Set(); }); made.Wait(5000); }
+            else if (By == "process") { using var p = Process.Start(Environment.ProcessPath!, ["--change", small ? "small" : "back"])!; p.WaitForExit(); got = p.ExitCode; }
+            else got = Change(small);
             Line($"CHANGE {got}"); Thread.Sleep(1500);
             if (!Runs(a => ui.BeginInvoke(a))) { Line("STALL ui"); Native.PostThreadMessageW(id, 0, 0, 0); Line(Runs(a => ui.BeginInvoke(a)) ? "woke by an empty message" : "DEAD ui"); }
             if (own is not null && !Runs(a => own.Post(_ => a(), null))) { Line("STALL tray"); Native.PostThreadMessageW((uint)(int)(Field(tray, "id") ?? 0), 0, 0, 0); }
