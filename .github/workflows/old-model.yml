@@ -22,3 +22,8 @@ jobs:
           if ($files.Count -eq 0) { Write-Host "FAIL  nothing was restored"; exit 1 }
           foreach ($f in $files) { Write-Host "OLD $($f.Name) $($f.Length) $((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())" }
           Write-Host "OLD marker: $(Get-Content ($files | Where-Object Name -eq 'installed.txt').FullName)"
+      - shell: pwsh
+        run: |
+          pip install -q onnx numpy
+          $e = (Get-ChildItem "$env:LOCALAPPDATA/Murmur/models" -Recurse -Filter encoder.int8.onnx).FullName
+          python .github/tensors.py $e (Split-Path $e)
