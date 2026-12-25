@@ -28,6 +28,10 @@ internal static class DeviceCheck
         public ushort LogPixels; public uint Bits, Width, Height, Flags, Frequency, a, b, c, d, e, f, g, h;
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint LoadKeyboardLayoutW(string id, uint flags);
+    [DllImport("user32.dll")] private static extern nint GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll")] private static extern nint ActivateKeyboardLayout(nint layout, uint flags);
+
     /// <summary>A key as the owner's keyboard would send it: without Murmur's mark.</summary>
     private static void Key(ushort vk, bool up, ushort scan = 0, bool extended = false)
     {
@@ -85,12 +89,19 @@ internal static class DeviceCheck
         check("other keys still stop a request after that", touched == 1, $"{touched} touches");
         Key(0x7C, true); await Task.Delay(100);
 
-        // Right Alt on a layout with AltGr: Windows sends a left Ctrl of its own, scan code 0x21D, before each right Alt, repeats too.
-        hooks.SetKey("rightalt"); await Task.Delay(200); seen.Clear();
-        void AltGr(bool up) { Key(0xA2, up, 0x21D); Key(0xA5, up, 0x38, true); }
-        AltGr(false); await Task.Delay(400); for (var n = 0; n < 10; n++) { AltGr(false); await Task.Delay(40); }
-        AltGr(true); await Task.Delay(500);
+        // Right Alt on the German layout: Windows itself sends a left Ctrl before each right Alt, repeats too. A second hook writes down what comes.
+        var front = new Window { Width = 300, Height = 200, Title = "Keys" }; front.Show(); front.Activate();
+        var before = GetKeyboardLayout(0); var german = LoadKeyboardLayoutW("00000407", 1);
+        var raw = new List<string>();
+        HookProc spy = (code, w, l) => { var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(l); if (k.dwExtraInfo != Input.Tag) raw.Add($"{k.vkCode:x}/{k.scanCode:x}"); return CallNextHookEx(0, code, w, l); };
+        hooks.SetKey("rightalt"); await Task.Delay(300); seen.Clear();
+        var hook = SetWindowsHookExW(WH_KEYBOARD_LL, spy, GetModuleHandleW(null), 0);
+        Key(0xA5, false, 0x38, true); await Task.Delay(400); for (var n = 0; n < 10; n++) { Key(0xA5, false, 0x38, true); await Task.Delay(40); }
+        Key(0xA5, true, 0x38, true); await Task.Delay(500);
+        UnhookWindowsHookEx(hook); GC.KeepAlive(spy);
+        check("Windows sends its own left Ctrl with right Alt", raw.Contains("a2/21d"), $"layout {german:x}, keys {string.Join(" ", raw.Distinct())}");
         check("right Alt works on layouts with AltGr", Seen() == "down up", Seen());
+        ActivateKeyboardLayout(before, 0); front.Close();
         check("right Alt is up afterwards", (GetAsyncKeyState(0xA5) & 0x8000) == 0 && (GetAsyncKeyState(0xA2) & 0x8000) == 0, $"right Alt {GetAsyncKeyState(0xA5):x}, left Ctrl {GetAsyncKeyState(0xA2):x}");
 
         hooks.SetKey("rightctrl"); await Task.Delay(200); seen.Clear();
