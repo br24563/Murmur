@@ -20,6 +20,9 @@ internal static class Hunt
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] private static extern nint SendMessageTimeoutW(nint h, uint m, nint w, nint l, uint flags, uint ms, out nint result);
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessageW(nint h, uint m, nint w, nint l);
     public static nint Bar;
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsHungAppWindow(nint h);
+    private static readonly Queue<string> Ring = new();
+    public static void Saw(string how, int msg) { lock (Ring) { Ring.Enqueue($"{Clock.ElapsedMilliseconds}{how}{msg:x}"); if (Ring.Count > 40) Ring.Dequeue(); } }
 
     /// <summary>Says when the check has written nothing for a long time, then asks whether messages still arrive. With "beat" it also posts to the UI thread.</summary>
     public static void Watch(Dispatcher ui)
@@ -33,6 +36,9 @@ internal static class Hunt
                 Thread.Sleep(500);
                 if (said || !changing || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < 6000) continue;
                 said = true;
+                object? F(string n) => typeof(Dispatcher).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(ui);
+                Line($"posted type {F("_postedProcessingType")}, disabled {F("_disableProcessingCount")}, waiting work {F("_hooks") is not null}, frames {F("_frameDepth")}, hung {IsHungAppWindow(Bar)}");
+                lock (Ring) Line("last messages: " + string.Join(" ", Ring));
                 var sent = SendMessageTimeoutW(Bar, 0x8001, 0, 0, 2, 2000, out _); Line($"sent message arrives: {sent}");
                 var posted = PostMessageW(Bar, 0x8002, 0, 0); Thread.Sleep(1000); Line($"posted {posted}");
                 var op = ui.BeginInvoke(DispatcherPriority.Send, () => Line("dispatcher work ran")); Thread.Sleep(1000); Line($"STALL dispatcher work: {op.Status}");
@@ -43,6 +49,7 @@ internal static class Hunt
     public static async Task<int> Run(string folder)
     {
         Watch(Dispatcher.CurrentDispatcher);
+        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += (ref System.Windows.Interop.MSG m, ref bool _) => Saw("p", m.message);
         Line($"start {Mode}, {Cycles} cycles");
         if (Has("screen")) Line($"screens {System.Windows.Forms.Screen.AllScreens.Length}");
         await DeviceCheck.Some(Mode);

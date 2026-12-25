@@ -53,10 +53,11 @@ internal static class DeviceCheck
             Check("Windows structures have the right size", sizes == "40 48 24 32 40 8", sizes);
             return Task.CompletedTask;
         });
-        await Part("talk key", () => TalkKey(Check));
-        await Part("mouse", () => Mouse(Check, Note));
-        await Part("microphone", () => Microphone(Check));
+        if (!Hunt.Mode.Contains("notalk")) await Part("talk key", () => TalkKey(Check));
+        if (!Hunt.Mode.Contains("nomouse")) await Part("mouse", () => Mouse(Check, Note));
+        if (!Hunt.Mode.Contains("nomic")) await Part("microphone", () => Microphone(Check));
         await Part("the bar", () => Bar(Check, Note));
+        if (!Hunt.Mode.Contains("toend")) return 0;
         await Part("the Yes button", () => Yes(Check, Note));
         await Part("a control that is gone", () => Gone(Check));
         await Part("speech files", () => SpeechFiles(Check));
@@ -176,12 +177,14 @@ internal static class DeviceCheck
         }
         var normal = WorkArea(0);
         var words = "Send this message to Anna Lee? Hello Anna, I am running a little late for the meeting this morning, please start without me.";
+        if (!Hunt.Mode.Contains("nowhole")) {
         Whole("a question with its buttons fits", words, normal, 96);
         // As narrow as a 1280 pixel screen at 200%, which leaves 640 units.
         Whole("it fits a small screen at high scaling", words, new RECT { Left = normal.Left, Top = normal.Top, Right = normal.Left + 640, Bottom = normal.Top + 380 }, 96);
         Whole("a long command shows to its end", "Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", 16)) + "the end", normal, 96);
         Whole("a very long one can be scrolled", "Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", 120)) + "the end", normal, 96);
 
+        }
         bar.Away(false); bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
