@@ -7,9 +7,9 @@ jobs:
       fail-fast: false
       matrix:
         src: [before]
-        by: [ui, thread, process]
+        by: [events]
         menu: [opened]
-        machine: [windows-latest, windows-latest 2, windows-latest 3]
+        machine: [windows-latest, windows-latest 2, windows-latest 3, windows-11-arm]
     runs-on: ${{ startsWith(matrix.machine, 'windows-latest') && 'windows-latest' || 'windows-11-arm' }}
     timeout-minutes: 12
     env: { HUNT_MENU: "${{ matrix.menu }}", HUNT_BY: "${{ matrix.by }}", QUIET: "--startup" }

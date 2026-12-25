@@ -33,6 +33,27 @@ internal static class Whole
     }
 
     private static readonly string By = Environment.GetEnvironmentVariable("HUNT_BY") ?? "thread";
+    [DllImport("user32.dll")] private static extern bool SetSysColors(int count, int[] which, uint[] colours);
+    [DllImport("user32.dll")] private static extern uint GetSysColor(int which);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint SendMessageTimeoutW(nint h, uint m, nint w, string? l, uint flags, uint ms, out nint result);
+    [StructLayout(LayoutKind.Sequential)] private struct TIME { public ushort a, b, c, d, e, f, g, h; }
+    [DllImport("kernel32.dll")] private static extern void GetSystemTime(out TIME t);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetSystemTime(ref TIME t);
+    /// <summary>One thing an owner causes, done by this other process. 0 when Windows took it.</summary>
+    public static int Event(string what)
+    {
+        nint all = 0xFFFF;
+        bool Say(uint m, nint w, string? l) => SendMessageTimeoutW(all, m, w, l, 2, 5000, out _) != 0;
+        switch (what)
+        {
+            case "colour": return SetSysColors(1, [1], [GetSysColor(1)]) ? 0 : 1;
+            case "theme": return Say(0x1A, 0, "ImmersiveColorSet") & Say(0x31A, 0, null) ? 0 : 1;
+            case "time": GetSystemTime(out var t); return SetSystemTime(ref t) ? 0 : 1;
+            case "power": return Say(0x218, 0x12, null) & Say(0x218, 0x7, null) ? 0 : 1;   // only told so, not a real sleep
+            default: return Change(what == "small");
+        }
+    }
+
     public static int Change(bool small)
     {
         var other = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Fields = 0x80000 | 0x100000, Width = 800, Height = 600 };
@@ -59,6 +80,21 @@ internal static class Whole
                 Line($"LISTENS {names.GetValueOrDefault(e.Key)} {((Delegate)Field(i, "_delegate")!).Method.DeclaringType?.Name} on {Field(i, "_syncContext")?.GetType().Name}");
         var own = Field(tray, "own") as SynchronizationContext;
         ui.BeginInvoke(() => app.Tell("Working on it. This is only a check, and it takes a moment.", false)); Thread.Sleep(400);
+        if (By == "events")
+        {
+            foreach (var what in new[] { "colour", "theme", "time", "power", "screen" })
+            {
+                var (took, stalls) = (0, 0);
+                for (var n = 0; n < 30; n++)
+                {
+                    using (var p = Process.Start(Environment.ProcessPath!, ["--change", what != "screen" ? what : n % 2 == 0 ? "small" : "back"])!) { p.WaitForExit(); if (p.ExitCode == 0) took++; }
+                    Thread.Sleep(400);
+                    if (!Runs(a => ui.BeginInvoke(a))) { stalls++; Native.PostThreadMessageW(id, 0, 0, 0); Runs(a => ui.BeginInvoke(a)); }
+                }
+                Line($"EVENT {what} took {took} of 30, stalls {stalls}");
+            }
+            Line("DONE"); return;
+        }
         for (var n = 0; n < 2; n++)
         {
             var small = n == 0; var got = -99;
