@@ -305,7 +305,6 @@ internal static class Native
         return info.LengthInTextElements <= n ? s : info.SubstringByTextElements(0, Math.Max(0, n));
     }
 
-    /// <summary>Writes the failure to the app log (type, message, stack; never what the owner said).</summary>
     [StructLayout(LayoutKind.Sequential)] private struct PROCESSORINFO { public nuint Mask; public int Relationship; public ulong A, B; }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetLogicalProcessorInformation([Out] PROCESSORINFO[]? all, ref int bytes);
 
@@ -326,5 +325,6 @@ internal static class Native
         }
     }
 
+    /// <summary>Writes the failure to the app log (type, message, stack; never what the owner said).</summary>
     public static void Log(string what, Exception e) => AppLog.Error(what, e);
 }

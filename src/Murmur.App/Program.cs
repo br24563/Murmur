@@ -15,7 +15,9 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { AppLog.Error("task", e.Exception); e.SetObserved(); };
         var check = Array.IndexOf(args, "--check");
 
-        using var only = OnlyOne.Become("Murmur");
+        var quiet = Array.IndexOf(args, Startup.Quiet) >= 0;
+
+        using var only = OnlyOne.Become("Murmur", quiet);
         if (only is null) return 0;
         AppLog.Info("start", $"Murmur {typeof(Program).Assembly.GetName().Version} on {Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}");
         ClaudeSession.Diagnostics = text => AppLog.Info("claude", text);
@@ -38,7 +40,8 @@ internal static class Program
             app.Startup += async (_, _) => app.Shutdown(await DeviceCheck.Run(devices + 1 < args.Length ? args[devices + 1] : "."));
             return app.Run();
         }
-        var main = running = new Controller(app.Dispatcher);
+        Startup.Mine.Follow();
+        var main = running = new Controller(app.Dispatcher) { Quiet = quiet };
         app.Startup += (_, _) => main.Start();
         app.Exit += (_, _) => { only.Quitting(); main.Dispose(); };
         only.Listen(() => app.Dispatcher.BeginInvoke(main.OpenSettings));
@@ -57,7 +60,8 @@ internal sealed class OnlyOne : IDisposable
     private OnlyOne(Mutex mine, EventWaitHandle knock) { this.mine = mine; this.knock = knock; }
 
     /// <summary>Null when another one runs. Call it and <see cref="Dispose"/> on the same thread.</summary>
-    public static OnlyOne? Become(string name)
+    /// <param name="quiet">Started by Windows: the running one does not open its settings.</param>
+    public static OnlyOne? Become(string name, bool quiet = false)
     {
         string only = $"Local\\{name}.OnlyOne", settings = $"Local\\{name}.ShowSettings";
         try
@@ -70,7 +74,7 @@ internal sealed class OnlyOne : IDisposable
                 if (first) return new(mutex, new EventWaitHandle(false, EventResetMode.AutoReset, settings));
                 AllowSetForegroundWindow(ASFW_ANY);
                 // No event: it is just starting or quitting. Look again.
-                if (EventWaitHandle.TryOpenExisting(settings, out var show)) { using (show) show.Set(); break; }
+                if (EventWaitHandle.TryOpenExisting(settings, out var show)) { using (show) if (!quiet) show.Set(); break; }
             }
             mutex.Dispose();
         }

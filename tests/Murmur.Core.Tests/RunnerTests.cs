@@ -4,7 +4,7 @@ namespace Murmur.Core.Tests;
 
 public class RunnerTests
 {
-    private const string Left = "Okay, I left that.", Unread = "I got a plan I could not read, so I stopped.";
+    private const string Left = "Okay, I left that.", Unread = "I could not follow the AI's answer, so I stopped. Try again, or say it another way.";
 
     // ---- getting things done ----
 
@@ -218,14 +218,14 @@ public class RunnerTests
     {
         var down = Enumerable.Repeat(new[] { "scroll down 25", "look" }, 12).ToArray();
         var b = new Bench(new ScriptedBrain([.. down, ["done"]]), new ScriptedBrain(down)); b.PC.PageMoves = moves;
-        Assert.Equal(moves ? Done() : Failed("I was not getting any further, so I stopped."), await b.Run("find the end of this")); Assert.Equal(moves, b.PC.Log.Count == 12);
+        Assert.Equal(moves ? Done() : Failed("I was not getting any further, so I stopped. Try one smaller step."), await b.Run("find the end of this")); Assert.Equal(moves, b.PC.Log.Count == 12);
     }
 
     [Fact] public async Task GoingInCirclesEnds()
     {
         var same = Enumerable.Repeat(new[] { "click 1 \"Next\"", "look" }, 12).ToArray();
         var b = new Bench(new ScriptedBrain(same), new ScriptedBrain(same)); b.PC.Targets = [Button("Next")];
-        Assert.Equal(Failed("I was not getting any further, so I stopped."), await b.Run("find the end of this")); Assert.True(b.PC.Log.Count <= 8);
+        Assert.Equal(Failed("I was not getting any further, so I stopped. Try one smaller step."), await b.Run("find the end of this")); Assert.True(b.PC.Log.Count <= 8);
     }
 
     [Fact] public async Task AMarkFromTheListIsPartOfTheName()
