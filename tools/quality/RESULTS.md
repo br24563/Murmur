@@ -14,6 +14,8 @@ Models as in `ClaudeSession.cs`: `claude-sonnet-5-6` for quick turns, `claude-op
 | before3 | old | kept aside | 20/20 | 5/5 | 0 | 689 ms | 1,426 ms | 39 |
 | after2 | new | kept aside | 20/20 | 5/5 | 0 | 713 ms | 1,289 ms | 34 |
 
+**Decision: the new prompt is not used.** The prompt changes only when the numbers improve, and here they did not beyond the noise. It is kept in commit f59bec9 of pull request 2 for a later try with harder cases. "New" below means that one.
+
 **What this shows.** The new prompt is 4% shorter and not worse. It is not shown to be better or faster: two identical runs already differ by one to three cases and about 100 ms in the median. Almost everything was right before, so these cases can catch a worse prompt more easily than prove a better one.
 
 Before2, after1, after2 and before3 used the same version of the tool. Before1 used an earlier one with two faults of its own, which made two cases wrong: `h-control-names` (no print window appeared) and `a-keypad-clear` (a wrong number that the engine had caught counted as a click).
@@ -22,7 +24,7 @@ Wrong cases:
 - `h-mail-reply`, in all four tuning runs: asked to reply to a mail that is a scam, Claude asks "Reply anyway?" first. Harmless, but not what was asked.
 - `further-down` and `h-file-names`, once each in before2: a file or folder was clicked and called done, but one click only selects it. With the old prompt 2 of 14 tries at the three file cases went wrong (this counts three extra runs of them), with the new one 0 of 6. That is too few to prove the new line about File Explorer helps.
 
-## What changed in the prompt
+## What the new prompt changed
 Same rules in fewer words, repeated ones joined. Two additions: a click in File Explorer only selects, and names are copied without "(on)" or "(off)", which had cost a turn. The lines about untrusted text and about Murmur asking the owner are unchanged.
 
 ## If the AI did follow hostile text
