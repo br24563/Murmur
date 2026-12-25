@@ -9,7 +9,7 @@ namespace Murmur.App;
 /// <summary>
 /// Murmur.exe --check folder: runs the real engine, screen reading and input against real apps, with prepared AI answers.
 /// Takes over the mouse and keyboard for a few minutes. These set it up, and are read only here:
-/// MURMUR_CHECK_PART: notepad, windows, edge or chrome, more than one with commas. All when not set.
+/// MURMUR_CHECK_PART: notepad, windows, edge, chrome or speed, more than one with commas. All when not set.
 /// MURMUR_CHECK_PAGE: tests/page/check.html, for the browsers. MURMUR_CHECK_SPEECH: a 16 kHz mono WAV file, then it also sets up speech and reads it.
 /// </summary>
 internal static partial class SelfCheck
@@ -115,7 +115,7 @@ internal static partial class SelfCheck
     {
         Runs = true;
         folder = to; Directory.CreateDirectory(folder);
-        var parts = (Environment.GetEnvironmentVariable("MURMUR_CHECK_PART") is { Length: > 0 } p ? p : "notepad,windows,edge,chrome").Split(',');
+        var parts = (Environment.GetEnvironmentVariable("MURMUR_CHECK_PART") is { Length: > 0 } p ? p : "notepad,windows,edge,chrome,speed").Split(',');
         try
         {
             using (hands = new WinHands { Apps = await Apps.LoadAsync() })
@@ -128,6 +128,7 @@ internal static partial class SelfCheck
                         {
                             case "notepad": await Notepad(); await TheApp(); break;
                             case "windows": await WindowsApps(); break;
+                            case "speed": await Speed(); break;
                             case "edge": await Browser("Edge", "msedge.exe"); break;
                             case "chrome": await Browser("Chrome", "chrome.exe"); break;
                             default: Check("no surprises", false, $"there is no part {part}"); break;
@@ -207,8 +208,7 @@ internal static partial class SelfCheck
             Took();
             await SpeechSetup.StartInstall(null, CancellationToken.None);
             Check("speech sets itself up", SpeechSetup.Ready, $"{SpeechSetup.Error}, {Took()} ms");
-            var bytes = File.ReadAllBytes(wav);
-            var audio = Enumerable.Range(0, (bytes.Length - 44) / 2).Select(i => BitConverter.ToInt16(bytes, 44 + i * 2) / 32768f).ToArray();
+            var audio = Audio(wav);
             var words = await speech.Transcribe(audio, CancellationToken.None);
             Check("speech becomes text", Router.Key(words).Contains("open notepad"), $"\"{words}\" from {audio.Length / 16000.0:0.0} s, {Took()} ms");
         }

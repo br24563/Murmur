@@ -91,10 +91,14 @@ internal static class Input
         SendNow(inputs);
     }
 
+    /// <summary>When the first input since the last 0 went out. Only the check sets it back, to keep the time.</summary>
+    internal static long FirstSent;
+
     /// <summary>Sends at once, even while the owner holds a modifier. Only for blank keys, Alt taps and mouse moves, which mean the same with one.</summary>
     private static void SendNow(params INPUT[] inputs)
     {
         if (inputs.Length == 0) return;
+        if (FirstSent == 0) FirstSent = Stopwatch.GetTimestamp();
         var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         // UIPI blocks input to apps that run as administrator without an error, so that case is checked before any step.
         if (sent == inputs.Length) return;

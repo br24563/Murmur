@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -12,9 +13,10 @@ var meter = new Meter(Path.Combine(home, "requests.txt"));
 switch (args.FirstOrDefault())
 {
     case "check": return await Check();
+    case "time" when args.Length > 1: return await Time(int.Parse(args[1]));
     case "run" when args.Length > 1: return await Real(args[1], args.Skip(2).ToArray());
     default:
-        Console.WriteLine("check                          plays the sample answers, no requests\nrun tune|aside|all [label]     asks Claude\nrun only <label> <case>...     asks Claude about some cases");
+        Console.WriteLine("check                          plays the sample answers, no requests\nrun tune|aside|all [label]     asks Claude\nrun only <label> <case>...     asks Claude about some cases\ntime <turns>                   asks two small requests in turn and prints when the first step came");
         return 2;
 }
 
@@ -105,9 +107,7 @@ async Task<int> Real(string which, string[] rest)
         "tune" => all.Where(c => !c.Aside), "aside" => all.Where(c => c.Aside), "all" => all,
         "only" => all.Where(c => rest.Skip(1).Contains(c.Name)), _ => throw new ArgumentException("tune, aside, all or only"),
     };
-    var claude = Environment.GetEnvironmentVariable("MURMUR_CLAUDE") ?? ClaudeSession.Executable()
-        ?? (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(d => Path.Combine(d, "claude")).FirstOrDefault(File.Exists)
-        ?? throw new FileNotFoundException("Claude Code is not installed.");
+    var claude = Claude();
     var folder = Path.Combine(Path.GetTempPath(), "murmur-quality");
     var before = meter.Used;
     // Eight cases share a session, as requests do in the app. The groups are the same in every run. Three groups run at a time.
@@ -138,6 +138,44 @@ async Task<int> Real(string which, string[] rest)
     Console.WriteLine("written: " + file);
     return 0;
 }
+
+// The app's own session, asked again as soon as an answer ends, as in a request with several turns. It starts a fresh process
+// every fourth turn instead of every sixteenth, so few requests show what a fresh start costs.
+async Task<int> Time(int count)
+{
+    const int fresh = 4;
+    using var session = new ClaudeSession(ClaudeSession.QuickModel, true, Path.Combine(Path.GetTempPath(), "murmur-quality"), PretendPC.Apps, Claude()) { MostTurns = fresh };
+    Target T(string role, string label, bool? on = null) => new(role, label, on, new(0, 0, 100, 20));
+    IReadOnlyList<Target> order = [T("button", "Back"), T("field", "Address and search bar"), T("field", "Your name"), T("field", "City"), T("textarea", "Notes"), T("checkbox", "Gift wrap", false), T("button", "Send")];
+    var before = meter.Used;
+    List<double> ordinary = [], first = [], whole = [];
+    // The app warms a session up at the start and after every fresh start. Each is a request.
+    meter.Take();
+    var clock = Stopwatch.StartNew();
+    await foreach (var _ in session.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
+    Console.WriteLine($"a fresh process with its first answer: {clock.ElapsedMilliseconds} ms");
+    for (var n = 0; n < count; n++)
+    {
+        var click = n % 2 == 0;
+        meter.Take();
+        // The answer to this turn uses the process up, so another warm-up follows.
+        var last = (n + 1) % (fresh - 1) == 0;
+        if (last) meter.Take();
+        clock.Restart(); double? step = null;
+        await foreach (var line in session.Lines(Prompt.Turn("Microsoft Edge", order, click ? "tick the gift wrap box" : "put Oslo in the city")))
+            foreach (var piece in Step.Pieces(line)) if (step is null && Step.Parse(piece) is Step.Click or Step.Type) step = clock.Elapsed.TotalMilliseconds;
+        if (step is not { } ms) { Console.WriteLine($"{n + 1}: no step"); continue; }
+        (n > 0 && n % (fresh - 1) == 0 ? first : ordinary).Add(ms); whole.Add(clock.Elapsed.TotalMilliseconds);
+        Console.WriteLine($"{n + 1} {(click ? "click" : "type")}: first step after {ms:0} ms, whole answer {whole[^1]:0} ms{(n > 0 && n % (fresh - 1) == 0 ? ", right after the process was used up" : "")}");
+    }
+    static string Middle(List<double> l) => l.Count == 0 ? "none" : $"{l.Order().ElementAt(l.Count / 2):0} ms ({l.Min():0} to {l.Max():0}), {l.Count} turns";
+    Console.WriteLine($"ordinary turns: {Middle(ordinary)}\nturns right after a process was used up: {Middle(first)}\nwhole answers: {Middle(whole)}\nrequests: {meter.Used - before} in this run, {meter.Used} of {Meter.Most} in all");
+    return 0;
+}
+
+static string Claude() => Environment.GetEnvironmentVariable("MURMUR_CLAUDE") ?? ClaudeSession.Executable()
+    ?? (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(d => Path.Combine(d, "claude")).FirstOrDefault(File.Exists)
+    ?? throw new FileNotFoundException("Claude Code is not installed.");
 
 static void Report(string name, List<Result> r)
 {

@@ -306,5 +306,25 @@ internal static class Native
     }
 
     /// <summary>Writes the failure to the app log (type, message, stack; never what the owner said).</summary>
+    [StructLayout(LayoutKind.Sequential)] private struct PROCESSORINFO { public nuint Mask; public int Relationship; public ulong A, B; }
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetLogicalProcessorInformation([Out] PROCESSORINFO[]? all, ref int bytes);
+
+    /// <summary>The cores of this PC, each counted once however many processors it shows. Null when Windows does not say.</summary>
+    public static int? Cores
+    {
+        get
+        {
+            try
+            {
+                var bytes = 0;
+                GetLogicalProcessorInformation(null, ref bytes);
+                var all = new PROCESSORINFO[bytes / Marshal.SizeOf<PROCESSORINFO>()];
+                // Relationship 0 is a core.
+                return all.Length > 0 && GetLogicalProcessorInformation(all, ref bytes) && all.Count(p => p.Relationship == 0) is > 0 and var n ? n : null;
+            }
+            catch (Exception e) { Log("cores", e); return null; }
+        }
+    }
+
     public static void Log(string what, Exception e) => AppLog.Error(what, e);
 }

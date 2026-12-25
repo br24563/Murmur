@@ -72,7 +72,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
             hooks.TalkJoined += DropTalk;
             hooks.Touched += Touched;
             hooks.Front += hwnd => Hands.LastApp = hwnd;
-            hooks.Health += _ => window?.Refresh();
+            hooks.Health += why => { window?.Refresh(); if (why is not null) OpenSettings(); };
             if (Front.Current() is { } f) Hands.LastApp = f.Hwnd;
         });
         Try("start messages", () =>
@@ -153,7 +153,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
 
     public void RemoveKey() { KeyStore.Remove(); if (Settings.AI == Choice.Gemini) { Stop(); LoadAI(); } _ = Refresh(); }
 
-    public void SetTalkKey(string id) { Settings.TalkKey = id; Settings.Save(); hooks?.SetKey(id); }
+    public void SetTalkKey(string id) { Settings.TalkKey = id; Settings.Save(); hooks?.SetKey(id); window?.Refresh(); }
     public void SetMicrophone(string? id) { Settings.Microphone = id; Settings.Save(); speech.DeviceId = id; }
 
     // ---- the owner's hands -----------------------------------------------------------------------------------------
@@ -179,8 +179,9 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     {
         talkTimer?.Stop(); talkTimer = null;
         Stop(keepMicrophone: true);
-        if (!SpeechSetup.Ready) { Tell(SpeechSetup.Error ?? "Speech is not set up yet. Opening settings.", true); OpenSettings(); return; }
-        if (!micOn) { Tell("No microphone. Check Windows Settings, Privacy, Microphone, and let desktop apps use it.", true); return; }
+        // What exactly is wrong can be long, and may hold a link. Settings has the room.
+        if (!SpeechSetup.Ready) { Tell(SpeechSetup.Installing is not null ? "Speech is still being set up. Settings shows how far it is." : "Speech is not set up yet. Settings shows what to do.", true); OpenSettings(); return; }
+        if (!micOn) { Tell(speech.Devices().Count == 0 ? "No microphone found. Connect one, or turn it on in Windows Settings, and try again." : "Windows did not open the microphone. In Windows Settings, Privacy & security, Microphone, let desktop apps use it.", true); return; }
         if (problem is not null) { DropTalk(); Tell(problem, true); return; }
         talkShown = Listening = true;
         Set("Listening");
@@ -213,7 +214,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         catch (Exception e)
         {
             AppLog.Error("transcribe", e);
-            if (mine == turn) Tell(e is Halt ? e.Message : "Speech to text failed. Use Type a request in the tray menu.", true);
+            if (mine == turn) Tell(e is Halt ? e.Message : "I could not turn that into text. Try again, or right-click Murmur by the clock and choose Type a request.", true);
         }
         finally { if (mine == turn) reading = false; }
     }

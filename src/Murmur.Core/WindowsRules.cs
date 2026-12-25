@@ -103,6 +103,21 @@ public sealed class TypingLead
     }
 }
 
+/// <summary>When a window that has just opened shows what it is about.</summary>
+public static class Loading
+{
+    /// <summary>A folder in File Explorer. Its dialogs and the desktop are not.</summary>
+    public static bool IsFolder(string exe, string className) => className == "CabinetWClass" && exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>More than the title bar answered. File Explorer shows its bars before its files, so a folder needs a file, or the words that it is empty.</summary>
+    public static bool Shown(bool folder, IReadOnlyList<Target> targets, bool saysEmpty) =>
+        folder ? saysEmpty || targets.Any(t => t.Role is "listitem" or "row") : targets.Any(t => t.Role is not ("menu" or "window button"));
+
+    /// <summary>A folder with its address bar but no files. It is given <see cref="FilesMs"/> more: some places in File Explorer have none and do not say so.</summary>
+    public static bool BarsOnly(bool folder, IReadOnlyList<Target> targets) => folder && targets.Any(t => t.Role == "field") && !Shown(folder, targets, false);
+    public const int FilesMs = 1500;
+}
+
 /// <summary>Which keys can put the cursor somewhere else. Everything counts that is not known to stay in the field.</summary>
 public static class Cursor
 {

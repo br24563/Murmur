@@ -59,6 +59,7 @@ internal static class DeviceCheck
         await Part("the bar", () => Bar(Check, Note));
         await Part("the Yes button", () => Yes(Check, Note));
         await Part("a control that is gone", () => Gone(Check));
+        await Part("first use", () => FirstUseCheck.Run(Check, Note, folder));
         await Part("speech files", () => SpeechFiles(Check));
         await Part("two copies", () => TwoCopies(Check));
         foreach (var k in new ushort[] { 0x7C, 0xA3, 0xA5, 0xA2 }) Key(k, true);
