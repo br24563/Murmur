@@ -341,7 +341,6 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             var verdict = Safety.Check(new Step.Click(i + 1), target, null, sight.Exe, new(was.Targets, words));
             if (await Gate(With(verdict, Safety.Sends(target.Label) ? Safety.SendDetail(fields) : null), token))
             {
-                Front(sight, token);
                 await Unchanged(fields, words, token, async () =>
                 {
                     var now = await hands.Look(token);

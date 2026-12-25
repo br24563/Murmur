@@ -23,12 +23,19 @@ The engine only knows the `IHands` interface, so the tests run it against a pret
 ## Rules the tests hold
 1. Every step that acts passes `Safety` right before it runs. No path around it.
 2. A refused step ends the request. "No" does too, and so does a minute without an answer.
-3. After a Yes, the app in front, the field and the message are checked again. If something changed while the question was up, nothing happens.
+3. After a Yes, the window, its title, amounts and questions, the fields and the control (same place, same neighbours) are checked again. If something changed while the question was up, nothing happens.
 4. A click only lands on a control that still has the name the AI gave.
-5. Password fields are never typed into.
+5. Password fields are never typed into, by text or by keys. A field that is only named like one counts too.
 6. Text on screen cannot pick a web address the owner did not say.
 7. Half an answer from an AI never runs as a step.
 8. Stopping ends everything, also an open question.
+9. A name is judged as a person reads it: invisible, full-width and look-alike letters do not hide a word. A button whose name says nothing (no name, an arrow, another alphabet) asks.
+10. OK, Yes, Continue and the like always ask, and the question says what the window is about. Next, Save, Close and Done ask only next to a Cancel, a price or a warning, or when the window cannot be read.
+11. Text typed in pieces, also key by key, is checked as one text.
+12. What is not known is not allowed: an unknown step is refused, an unknown kind of control asks.
+13. Everyday steps ask nothing. `SafetyTests.cs` has the list.
+
+`python3 tests/break_rules.py` breaks each safety rule on purpose, in a copy, and shows whether a test notices.
 
 ## ChatGPT through Codex
 Codex is made to run commands, which Murmur must never let it do. Every optional feature is switched off, and Murmur refuses to start it if a known tool stays on. Codex 0.180 still offers its AI an `exec` tool with everything off. On 2026-12-24 a stand-in server asked it to run a command and write a file through that tool: with normal settings both happened, with Murmur's settings Codex answered "code-mode host is disabled" and nothing ran. A new Codex version needs the same check before it is added to `Checked` in `CodexSession.cs`.

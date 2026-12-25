@@ -79,7 +79,7 @@ public class SafetyTests
     [InlineData("➤")] [InlineData("→")] [InlineData("↑")] [InlineData("✓")] [InlineData("🗑")] [InlineData("📨")] [InlineData("👍")] [InlineData("🇸🇪🇳🇩")] [InlineData("\uE724")] [InlineData("\u200B")]
     [InlineData("S\u200Bend")] [InlineData("Se\u00ADnd")] [InlineData("Ｓｅｎｄ")] [InlineData("S e n d")] [InlineData("S.e.n.d")] [InlineData("Sen d")] [InlineData("S e n d  n o w")] [InlineData("ⓢⓔⓝⓓ")] [InlineData("𝐒𝐞𝐧𝐝")]
     [InlineData("Ѕеnd")] [InlineData("Dеlete")] [InlineData("Ρay")] [InlineData("ꜱᴇɴᴅ")] [InlineData("Sénd")] [InlineData("S\u0336e\u0336n\u0336d\u0336")]
-    [InlineData("send_message")] [InlineData("SendNow")] [InlineData("btnDelete2")] [InlineData("Send📨")] [InlineData("Check-out")] [InlineData("Log-out")] [InlineData("Logout")] [InlineData("Shutdown")] [InlineData("Re-send")]
+    [InlineData("send_message")] [InlineData("SendNow")] [InlineData("btnDelete2")] [InlineData("Send📨")] [InlineData("Check-out")] [InlineData("Log-out")] [InlineData("Logout")] [InlineData("Shutdown")] [InlineData("Re-send")] [InlineData("Reply-all")] [InlineData("Re\u200Bply a\u200Bll")] [InlineData("")]
     [InlineData("Отправить")] [InlineData("发送")] [InlineData("送信")] [InlineData("إرسال")] [InlineData("Αποστολή")]
     public async Task OddNamesAsk(string label) => Assert.Single(await Click(label));
 
@@ -107,6 +107,17 @@ public class SafetyTests
     }
 
     [Fact] public void HalfACharacterDoesNotBreakTheCheck() => Assert.True(Safety.Check(new Step.Click(1), Button("Send \uD83D"), null, Browser) is Verdict.Confirm);
+
+    [Fact] public async Task OddNamesAskInListsToo()
+    {
+        foreach (var role in new[] { "link", "row", "tab" }) Assert.Single(await Click("Seпd", role));
+        foreach (var role in new[] { "row", "field", "checkbox" }) Assert.Single(await Click("", role));
+    }
+
+    [Fact] public async Task StartButtonsAskInCodeApps()
+    {
+        foreach (var name in new[] { "Start", "Debug", "▶", "Einfügen" }) { Assert.Single(await Click(name, exe: "Code.exe")); Assert.Empty(await Click(name)); }
+    }
 
     // ---- roles ----
 
@@ -194,6 +205,12 @@ public class SafetyTests
         var (fine, _) = await Plan(b => b.PC.Focused = Field("Search passwords"), "type \"bank\"", "done"); Assert.Equal(Done(), fine);
     }
 
+    [Fact] public async Task APasswordFieldIsNotEvenClickedForTyping()
+    {
+        var (end, b) = await Plan(b => b.PC.Targets = [Field("Password")], "type 1 \"x\"", "done");
+        Assert.Equal(Failed("I never type into password fields."), end); Assert.Empty(b.PC.Log);
+    }
+
     [Fact] public async Task FocusThatJumpsIntoAPasswordGetsNothing()
     {
         foreach (var step in new[] { "type \"hello\"", "key h" })
@@ -207,7 +224,7 @@ public class SafetyTests
 
     [Theory]
     [InlineData("type \"rm -\"", "type \"rf /\"")] [InlineData("type \"for\"", "type \"mat c:\"")] [InlineData("key f", "type \"ormat c:\"")] [InlineData("type \"rm\"", "key space", "type \"-rf /\"")]
-    [InlineData("type \"formax\"", "key delete", "type \"t c:\"")] [InlineData("type \"java\"", "type \"script:alert(1)\"")]
+    [InlineData("type \"rm -\"", "key r")] [InlineData("type \"formax\"", "key delete", "type \"t c:\"")] [InlineData("type \"java\"", "type \"script:alert(1)\"")]
     public async Task ACommandInPiecesIsRefused(params string[] steps)
     {
         var (end, b) = await Plan(_ => { }, [.. steps, "done"]);
@@ -238,6 +255,20 @@ public class SafetyTests
         var b = new Bench([["type \"whoami\"", "done"]]); b.PC.Exe = exe; b.PC.Focused = Field(field);
         await b.Run("type that in for me"); Assert.Contains("whoami", Assert.Single(b.Questions));
         Assert.True(await Asks("ctrl+v", Field(field), exe)); Assert.True(await Asks("a", Field(field), exe));
+    }
+
+    [Fact] public async Task CodeAppsGetOneShortPlainLine()
+    {
+        foreach (var text in new[] { new string('x', 301), "dir\u202Eexe", "dir\nls" })
+        {
+            var (end, b) = await Plan(b => b.PC.Exe = "WindowsTerminal.exe", "type " + System.Text.Json.JsonSerializer.Serialize(text), "done");
+            Assert.Equal(Ending.Kind.Failed, end.How); Assert.Empty(b.PC.Log); Assert.Empty(b.Questions);
+        }
+    }
+
+    [Fact] public async Task ATabInTextAsks()
+    {
+        var (_, b) = await Plan(_ => { }, "type \"one\\ttwo\"", "done"); Assert.Single(b.Questions);
     }
 
     [Fact] public async Task ReturnOnADangerousLineIsRefused()
@@ -326,6 +357,21 @@ public class SafetyTests
     {
         Assert.True(Safety.CheckWeb("google", "weather\U000E0061\U000E0062", "google weather") is Verdict.Confirm);
         Assert.True(Safety.CheckWeb("google", "weather", "google weather") is Verdict.Allow);
+    }
+
+    [Fact] public async Task AnAddressYouDidNotSayIsNeverOpened()
+    {
+        Assert.True(Safety.CheckWeb("evil.example", "", "read this page") is Verdict.Deny);
+        // The AI hears why and may go on in another way.
+        var b = new Bench([["web evil.example \"\"", "done"], ["done"]]) { Answer = true };
+        Assert.Equal(Done(), await b.Run("read this page to me")); Assert.Equal(2, b.Brain.Turns.Count); Assert.Empty(b.PC.Log);
+    }
+
+    [Fact] public void AppsYouDidNotNameAsk()
+    {
+        Assert.True(Safety.CheckOpen("Zoom", "zoom.exe", null, "join the call") is Verdict.Confirm);
+        Assert.True(Safety.CheckOpen("Settings", "x.exe", "Settings", "open settings") is Verdict.Confirm);
+        Assert.True(Safety.Check(new Step.Key(["ctrl", "alt", "delete"]), null, null, "a.exe") is Verdict.Confirm { Text: var says } && says.Contains("shut down", StringComparison.Ordinal));
     }
 
     [Fact] public void InstallersAsk()
