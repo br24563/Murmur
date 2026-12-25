@@ -33,7 +33,8 @@ Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Resul
 | 5 | ChatGPT test | done, pull request 8 | |
 | 4b | One hang of the device check right after a screen change | in progress, work/screen-change | Overlay.cs, DeviceCheck.cs, devices.yml |
 | 6 | Speed and first use | done, pull request 10 | |
-| 7 | Packaging | in progress, work/packaging | the rest of src/Murmur.App, workflows, README.md, docs/TROUBLESHOOTING.md |
+| 6b | A new File Explorer window can briefly show another folder's entries | in progress, work/first-look | WinHands.cs, Screen.cs, Front.cs, Apps.cs, SelfCheck.Speed.cs, WindowsRules.cs |
+| 7 | Packaging | done, pull request 12 | |
 | - | New speech files | ready, draft pull request 7, WAITS FOR THE OWNER'S YES | SpeechModels.cs |
 
 Sub-sessions report to the lead session. If the lead changes, the new lead reads the open pull requests and branches `work/*` and goes on from there.
@@ -48,8 +49,10 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 - Workstream 2b: a button or menu item asks unless its whole name is known to be harmless. The lead tried 154 risky names of its own: none got through on buttons and menu items (only Reply and Copy link are free). 124 rules broken on purpose, all noticed.
 - Workstream 5: tools/codex-check asks the real codex.exe 0.179.0, 0.180.0 and 0.181.0-alpha.22 for every tool on Windows (run 51732467213, green three times). With normal settings the tools worked, with Murmur's settings nothing ran. Closed on the way: a second AI, the owner's notify program, a trusted project's MCP server, versions that were never checked. 0.181 is not listed, because it is a test version.
 - Workstream 6: reading speech takes a quarter to two fifths less time (3 s of speech: about 225 ms before, 155 ms now, on GitHub's machine), the turn after Claude's process is replaced no longer waits for it, a File Explorer window counts only with its files, clearer first-use messages. Table in tools/quality/RESULTS.md and in the "speed" part of the Windows check.
+- Workstream 7: "Make the packages" builds Murmur-win-x64.zip (75.6 MB) and Murmur-win-arm64.zip (70.1 MB) on every push to main, and a machine that did not build them starts each one. "Start with Windows" is off by default. docs/TROUBLESHOOTING.md quotes only messages that exist, a test checks it. The steps for a release are in the description of pull request 12; nothing was released.
 
 ## Known faults and limits
+- A request right after a folder opens can start with another folder's list (run 51735987973). Workstream 6b.
 - "Check keys, microphone and bar" hung once on main right after a screen change (run 51734410660). Not known yet whether Murmur can freeze there. Workstream 4b.
 - New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. It is the same model in two files instead of one: 1,234 fingerprint lines equal, compared by workstream 4 and again by the lead. The owner has been asked whether to accept the new fingerprints. Any edit of SpeechModels.cs drops the model cache of the check.
 - Links in languages that no list knows ("Köp nu") and unknown names on tabs, rows, checkboxes and radios do not ask.
@@ -64,7 +67,7 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 None yet.
 
 ## Never tested
-Real microphones, signed-in ChatGPT or Gemini, real websites, Store versions of Notepad and Calculator, real mail, shop or bank pages.
+A real sign-in with "Start with Windows" on, the SmartScreen warning, real microphones, signed-in ChatGPT or Gemini, real websites, Store versions of Notepad and Calculator, real mail, shop or bank pages.
 
 ## Leftovers
-Branches work/throwaway-focus and work/codex-try hold test code that must not be merged. They can be deleted; sessions are not allowed to. windows-check and check-output are older leftovers.
+Branches work/throwaway-* and work/codex-try hold test code that must not be merged. They can be deleted; sessions are not allowed to. windows-check and check-output are older leftovers.

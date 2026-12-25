@@ -46,8 +46,11 @@ public class ClaudeSessionTests
             for (var n = 0; n < 24; n++) { got.Add(await Ask(session, "turn " + n)); await Task.Delay(100); }
             Assert.True(got.Max(g => g.Ms) < 500, string.Join(" ", got.Select(g => g.Ms)));
             Assert.True(got.Select(g => g.Said).Distinct().Count() is >= 2 and <= 4, string.Join(" ", got.Select(g => g.Said)) + " starts " + Lines(Path.Combine(folder, "starts")) + " turns " + Lines(Path.Combine(folder, "turns")));
-            // Each process was warmed up by exactly one small request.
-            Assert.Equal(24 + Lines(Path.Combine(folder, "starts")), Lines(Path.Combine(folder, "turns")));
+            // Each process was warmed up by exactly one small request. The last one may still be starting, so give it the time, and then some for one too many.
+            (int Want, int Got) Turns() => (24 + Lines(Path.Combine(folder, "starts")), Lines(Path.Combine(folder, "turns")));
+            for (var n = 0; n < 50 && Turns() is var t && t.Got < t.Want; n++) await Task.Delay(100);
+            await Task.Delay(300);
+            Assert.Equal(Turns().Want, Turns().Got);
         }
         finally { Directory.Delete(folder, true); }
     }
