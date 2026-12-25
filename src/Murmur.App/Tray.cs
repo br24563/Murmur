@@ -44,7 +44,13 @@ internal sealed class Tray : IDisposable
             Forms.Application.Run();
         }
         catch (Exception e) { AppLog.Error("tray", e); }
-        finally { up.Set(); try { icon?.Dispose(); } catch (Exception e) { AppLog.Error("tray", e); } }
+        finally { up.Set(); Remove(); }
+    }
+
+    private void Remove()
+    {
+        try { if (icon is not null) { icon.Visible = false; icon.Dispose(); } }
+        catch (Exception e) { AppLog.Error("tray", e); }
     }
 
     /// <summary>The UI thread does it when it can. Never waits for it.</summary>
@@ -88,7 +94,7 @@ internal sealed class Tray : IDisposable
     /// <summary>Takes the icon away. Waits a moment for the tray's thread, so that no dead icon stays behind.</summary>
     public void Dispose()
     {
-        if (Thread.CurrentThread == thread) { icon?.Dispose(); return; }
+        if (Thread.CurrentThread == thread) { Remove(); return; }
         up.Wait(1000);
         try { if (thread.IsAlive) own?.Post(_ => Forms.Application.ExitThread(), null); }
         catch (InvalidOperationException e) { AppLog.Error("tray", e); }   // it ended by itself just now
