@@ -62,6 +62,35 @@ public static class Settling
 /// </summary>
 public sealed record Glance(IReadOnlyList<int> Nodes, bool Whole);
 
+/// <summary>
+/// Keeps typing from running ahead of a slow app. Windows takes letters at any speed and hands them over when the app gets to them,
+/// so what an app has not shown yet still arrives after Stop. Typing compares its own count with the length of the field.
+/// </summary>
+public sealed class TypingLead
+{
+    /// <summary>Letters between two checks, and how many may still be on their way when typing goes on. Together with one batch they stay under 60.</summary>
+    public const int Every = 32, Most = 16;
+    /// <summary>A field that takes nothing for this long is full or changes the text. Then its length says nothing and typing goes on without it.</summary>
+    public const int StuckMs = 800;
+
+    private int from;
+    private int? start, last;
+    private long since;
+
+    /// <summary>The cursor is in a field of this length. Null when the app does not tell, then typing is never held back.</summary>
+    public void Restart(int sent, int? length, long nowMs) { from = sent; start = last = length; since = nowMs; }
+
+    /// <summary>True while the app has more than <see cref="Most"/> letters left to take. A field that cannot be read just now counts as no progress.</summary>
+    public bool Behind(int sent, int? length, long nowMs)
+    {
+        if (start is not { } was) return false;
+        if (length is { } l && sent - from - (l - was) <= Most) { last = l; since = nowMs; return false; }
+        if (length is not null && length != last) { last = length; since = nowMs; }
+        else if (nowMs - since > StuckMs) { start = null; return false; }
+        return true;
+    }
+}
+
 /// <summary>When an app that open started counts as being in front.</summary>
 public static class Launch
 {

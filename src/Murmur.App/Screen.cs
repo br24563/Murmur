@@ -11,7 +11,8 @@ using Murmur.Core;
 
 namespace Murmur.App;
 
-internal sealed record Item(Target Target, AutomationElement Element);
+/// <param name="Page">It is on a web page, not in the browser's own bars.</param>
+internal sealed record Item(Target Target, AutomationElement Element, bool Page = false);
 
 internal sealed record Shot(Front Front, RectD Window, IReadOnlyList<Item> Items, bool Complete, double Ms)
 {
@@ -296,7 +297,7 @@ internal sealed class Screen : IDisposable
     {
         var clock = Stopwatch.StartNew();
         timeouts = 0;
-        var found = new List<(AutomationElement El, Info Info, string Role, bool KidsCached)>();
+        var found = new List<(AutomationElement El, Info Info, string Role, bool KidsCached, bool Page)>();
         RectD frame;
         int index = 0, total;
         bool web = false, webReady = false;
@@ -307,36 +308,36 @@ internal sealed class Screen : IDisposable
             if (Root(front.Hwnd) is not { } root || Read(root) is not { } top) return null;
             frame = Empty(top.Box) ? new RectD(-1e6, -1e6, 2e6, 2e6) : top.Box;
             CheckCachedKids(root);
-            var queue = new List<(AutomationElement El, bool InWindow, ControlType Parent, bool IsRoot, bool KidsCached)>();
+            var queue = new List<(AutomationElement El, bool InWindow, ControlType Parent, bool IsRoot, bool KidsCached, bool Page)>();
             foreach (var popup in front.Popups())
-                if (Root(popup) is { } p) queue.Add((p, false, ControlType.Window, false, true));
-            queue.Add((root, true, ControlType.Unknown, true, true));
+                if (Root(popup) is { } p) queue.Add((p, false, ControlType.Window, false, true, false));
+            queue.Add((root, true, ControlType.Unknown, true, true, false));
             while (index < queue.Count && index < MostNodes && found.Count < MostItems && clock.ElapsedMilliseconds < walkMs && !TimedOut)
             {
-                var (node, inWindow, parent, isRoot, kidsCached) = queue[index++];
+                var (node, inWindow, parent, isRoot, kidsCached, page) = queue[index++];
                 if ((isRoot ? top : Read(node)) is not { } info) continue;
                 var box = info.Box;
                 // Scrolled away or outside the window: skip it and everything in it. Menus may hang outside.
                 if (inWindow && !isRoot && !Empty(box) && !Intersects(box, frame) && info.Type != ControlType.Menu) continue;
                 if (info.Framework is "Chrome" or "Gecko") web = true;
                 if (Role(info, parent) is { } role && box.Width > 2 && box.Height > 2 && info.Enabled && !info.Offscreen)
-                    found.Add((node, info, role, kidsCached));
+                    found.Add((node, info, role, kidsCached, page));
                 if (Leaves.Contains(info.Type) || (info.Type == ControlType.Document && !IsPage(info))) continue;
                 var kids = Kids(node, kidsCached);
                 if (info.Type == ControlType.Document && IsPage(info))
                 {
-                    web = true;
+                    web = page = true;
                     if (kids.Kids.Length > 0) webReady = true;
                 }
-                foreach (var k in kids.Kids.Take(400)) queue.Add((k, inWindow && info.Type != ControlType.Menu, info.Type, false, kids.Cached));
+                foreach (var k in kids.Kids.Take(400)) queue.Add((k, inWindow && info.Type != ControlType.Menu, info.Type, false, kids.Cached, page));
             }
             total = queue.Count;
             // Labels may need the text inside a control; check marks come from the cache. Both inside the same clock.
-            foreach (var (el, info, role, kidsCached) in found)
+            foreach (var (el, info, role, kidsCached, page) in found)
             {
                 var deep = clock.ElapsedMilliseconds < budgetMs && !TimedOut;
                 var label = Label(el, info, role, kidsCached, deep);
-                items.Add(new Item(new Target(role, label, role is "checkbox" or "radio" ? Checked(el, role) : null, info.Box), el));
+                items.Add(new Item(new Target(role, label, role is "checkbox" or "radio" ? Checked(el, role) : null, info.Box), el, page));
             }
         }
         return new Shot(front, frame, items, index == total && !TimedOut, clock.Elapsed.TotalMilliseconds) { Web = web, WebReady = webReady };
@@ -436,12 +437,15 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("set value", e); return false; }
     }
 
-    /// <summary>The text fields of a look with what they hold, to show the owner before a send. Never password fields.</summary>
+    /// <summary>
+    /// The text fields of a look with what they hold, to show the owner before a send. Never password fields, and in a browser only those
+    /// of the page: the address bar is no message.
+    /// </summary>
     public List<(Target Field, string Text)> Fields(Shot shot)
     {
         var output = new List<(Target, string)>();
         timeouts = 0;
-        foreach (var it in shot.Items.Where(i => i.Target.IsField).Take(12))
+        foreach (var it in shot.Items.Where(i => i.Target.IsField && (i.Page || !shot.WebReady)).Take(12))
         {
             if (TimedOut) break;
             try
@@ -453,6 +457,28 @@ internal sealed class Screen : IDisposable
             catch (Exception e) { Failed("fields", e); }
         }
         return output;
+    }
+
+    /// <summary>How much a field holds, or null when it does not tell. Never asked of a password field.</summary>
+    public int? Length(AutomationElement el)
+    {
+        try
+        {
+            if (el.Patterns.Value.TryGetPattern(out var v) && v.Value.ValueOrDefault is { Length: > 0 } text) return text.Length;
+            return el.Patterns.Text.TryGetPattern(out var t) ? t.DocumentRange.GetText(100_000).Length : v is null ? null : 0;
+        }
+        catch (Exception e) { Native.Log("length", e); return null; }
+    }
+
+    /// <summary>What Enter and Tab do in a field: a page's field for one line hands Enter to the page, and only a field for more lines keeps the cursor.</summary>
+    public (bool Web, bool Lines) Kind(AutomationElement el)
+    {
+        try
+        {
+            var web = Read(el) is { } i && IsPage(i);
+            return (web, web ? (el.Properties.AriaProperties.ValueOrDefault ?? "").Contains("multiline=true") : el.Properties.ControlType.ValueOrDefault == ControlType.Document);
+        }
+        catch (Exception e) { Native.Log("field kind", e); return (true, false); }
     }
 
     /// <summary>The cursor is in a search field that still holds an earlier search.</summary>

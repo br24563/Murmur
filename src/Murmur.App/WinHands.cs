@@ -12,8 +12,8 @@ internal sealed class WinHands : IHands, IDisposable
     private readonly Screen screen = Task.Run(() => new Screen()).GetAwaiter().GetResult();
     /// <summary>The last few looks, so a step can only use controls from a look it was given.</summary>
     private readonly Dictionary<int, Shot> shots = [];
-    /// <summary>Windows that were waited for once.</summary>
-    private readonly HashSet<nint> awake = [];
+    /// <summary>Windows that were waited for once, and when that was.</summary>
+    private readonly Dictionary<nint, long> awake = [];
     private int number;
 
     public Apps? Apps { get; set; }
@@ -47,7 +47,7 @@ internal sealed class WinHands : IHands, IDisposable
         var front = await InFront(token);
         var shot = await Off(() => screen.Scan(front), token);
         // A window that is still loading, or a browser that only now builds its list, shows almost nothing.
-        if (!awake.Contains(front.Hwnd) && shot?.HasPage != true)
+        if (!awake.ContainsKey(front.Hwnd) && shot?.HasPage != true)
         {
             var limit = Young(front.AppPid) ? 8000 : 3000;
             var waited = Stopwatch.StartNew();
@@ -58,7 +58,7 @@ internal sealed class WinHands : IHands, IDisposable
             }
         }
         if (awake.Count > 500) awake.Clear();
-        awake.Add(front.Hwnd);
+        awake.TryAdd(front.Hwnd, Environment.TickCount64);
         number++;
         if (shot is null) return new(number, front.Name, front.Exe, []);
         shots[number] = shot; shots.Remove(number - 16);
@@ -118,6 +118,9 @@ internal sealed class WinHands : IHands, IDisposable
     {
         if (!shots.TryGetValue(sight.Id, out var shot) || index >= shot.Items.Count) return false;
         var item = shot.Items[index];
+        // Chrome and Edge ignore a click in the first half second of a dialog, in case it was meant for what is under it.
+        if (shot.Web && awake.TryGetValue(shot.Front.Hwnd, out var seen) && 600 - (Environment.TickCount64 - seen) is > 0 and var left)
+            await Task.Delay((int)left, token);
         var now = await Off(() => screen.Current(item.Element), token);
         if (now is null || !SameKind(now.Role, item.Target.Role) || now.Label != item.Target.Label) return false;
         token.ThrowIfCancellationRequested(); Same(sight);
@@ -127,7 +130,12 @@ internal sealed class WinHands : IHands, IDisposable
         token.ThrowIfCancellationRequested(); Same(sight);
         switch (hit)
         {
-            case Screen.Hit.Clear: Input.Click(point); return true;
+            case Screen.Hit.Clear:
+                Input.Click(point);
+                // A browser tells a little later where the cursor is. Until then the next text would seem to belong to the old field.
+                if (item.Target.IsField || item.Target.Role == "password")
+                    await CursorIs(shot.Front, f => f.Equals(item.Element), 600, token);
+                return true;
             case Screen.Hit.Covered when await Off(() => screen.Press(item), token): return true;
             case Screen.Hit.Covered: throw new Miss($"“{Native.Prefix(item.Target.Label, 40)}” is covered by something.");
             default: throw new Miss("Another app covers that control.");
@@ -141,12 +149,49 @@ internal sealed class WinHands : IHands, IDisposable
         // A new search replaces the old one. Adding to it finds nothing.
         if (fresh && await Off(() => screen.OldSearch(front), token)) { Same(sight); Input.Keys(["ctrl", "a"], token); await Task.Delay(30, token); }
         else if (!text.Contains('\n') && focus.Target.Role != "password" && await Off(() => screen.SetEmpty(focus.Element, text), token)) return;
-        await Input.Type(text, () => { token.ThrowIfCancellationRequested(); Same(sight); }, async () =>
+        var field = focus.Element;
+        var lead = new TypingLead();
+        async Task<int?> Length() => await Off(() => screen.Length(field), token);
+        async Task NoPassword() { if ((await Off(() => screen.Focus(front), token))?.Target.Role == "password") throw new Halt(PasswordText); }
+        await NoPassword();
+        lead.Restart(0, await Length(), Environment.TickCount64);
+        await Input.Type(text, () => { token.ThrowIfCancellationRequested(); Same(sight); }, async (key, sent) =>
         {
-            // Enter and Tab can move the cursor, for example into a password field.
+            // Enter and Tab can move the cursor, for example into a password field, and a browser or a slow app tells that late.
             Same(sight);
-            if ((await Off(() => screen.Focus(front), token))?.Target.Role == "password") throw new Halt("I never type into password fields.");
+            var (web, lines) = await Off(() => screen.Kind(field), token);
+            if (key == '\t' ? web || !lines : !lines)
+            {
+                var moved = await CursorIs(front, f => !f.Equals(field), key == '\t' ? 600 : 250, token);
+                await NoPassword();
+                if (!moved && await Off(() => screen.Scan(front), token) is { } shot && shot.Items.Any(i => i.Target.Role == "password"))
+                    throw new Halt("I could not see where the cursor went, and there is a password field here, so I stopped.");
+                // Enter in a one-line field of a page sends it. What comes next may be another page, with a password field.
+                if (web && key != '\t') throw new Miss("Enter ended that field, so the text after it was not typed. Look, then type the rest where it belongs.");
+            }
+            await NoPassword();
+            if (await Off(() => screen.Focus(front), token) is { } now) field = now.Element;
+            lead.Restart(sent, await Length(), Environment.TickCount64);
+        }, async sent =>
+        {
+            await NoPassword();
+            while (lead.Behind(sent, await Length(), Environment.TickCount64)) { await Task.Delay(15, token); Same(sight); }
         }, token);
+    }
+
+    private const string PasswordText = "I never type into password fields.";
+
+    /// <summary>Waits until the cursor is in a field that fits. False when that did not happen in time.</summary>
+    private async Task<bool> CursorIs(Front front, Func<FlaUI.Core.AutomationElements.AutomationElement, bool> fits, int ms, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        do
+        {
+            if (await Off(() => screen.Focus(front) is { } f && fits(f.Element), token)) return true;
+            await Task.Delay(20, token);
+        }
+        while (clock.ElapsedMilliseconds < ms);
+        return false;
     }
 
     public Task Press(IReadOnlyList<string> keys, CancellationToken token) { Input.Keys(keys, token); return Task.CompletedTask; }
@@ -159,8 +204,18 @@ internal sealed class WinHands : IHands, IDisposable
         Same(sight);
         await Input.Scroll(lines, shots.TryGetValue(sight.Id, out var shot) ? shot.Window : new RectD(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), token);
         if (before is null) return true;
-        await Task.Delay(180, token);
-        return await Off(() => screen.Layout(front), token) != before;
+        // Pages glide, and some start late. Wait until it moved and stands still, so that the next scroll is not measured in the middle of this one.
+        var clock = Stopwatch.StartNew();
+        var last = before;
+        while (clock.ElapsedMilliseconds < (last == before ? 700 : 1500))
+        {
+            await Task.Delay(80, token);
+            var now = await Off(() => screen.Layout(front), token);
+            if (now is null) continue;
+            if (now == last && now != before) return true;
+            last = now;
+        }
+        return last != before;
     }
 
     public FoundApp? Find(string name) =>
