@@ -12,8 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Changing the screen's size is only tried on the second machine: the first one stopped answering each time.
-          - { machine: windows-latest, chip: win-x64, screen: 0 }
+          - { machine: windows-latest, chip: win-x64, screen: 1 }
           - { machine: windows-11-arm, chip: win-arm64, screen: 1 }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 8

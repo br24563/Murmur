@@ -64,6 +64,9 @@ internal static class DeviceCheck
         return failed;
     }
 
+    /// <summary>F15. Ctrl+C would end the program that runs the check, when its console is in front.</summary>
+    private const ushort Harmless = 0x7E;
+
     private static async Task TalkKey(Action<string, bool, string> check)
     {
         var seen = new List<string>(); var touched = 0;
@@ -81,7 +84,7 @@ internal static class DeviceCheck
         seen.Clear(); await Hold(0x7C, 1000);
         var clock = Stopwatch.StartNew(); var ended = await Until(() => seen.Count > 1, 6000);
         check("a lost release of a hidden key ends the talk", ended && Seen() == "down up", $"{Seen()}, {clock.ElapsedMilliseconds} ms after the last repeat");
-        touched = 0; Key(0x7B, false); Key(0x7B, true); await Task.Delay(300);
+        touched = 0; Key(Harmless, false); Key(Harmless, true); await Task.Delay(300);
         check("other keys still stop a request after that", touched == 1, $"{touched} touches");
         Key(0x7C, true); await Task.Delay(100);
 
@@ -94,7 +97,7 @@ internal static class DeviceCheck
         check("right Alt is up afterwards", (GetAsyncKeyState(0xA5) & 0x8000) == 0 && (GetAsyncKeyState(0xA2) & 0x8000) == 0, $"right Alt {GetAsyncKeyState(0xA5):x}, left Ctrl {GetAsyncKeyState(0xA2):x}");
 
         hooks.SetKey("rightctrl"); await Task.Delay(200); seen.Clear();
-        Key(0xA3, false, 0x1D, true); await Task.Delay(300); Key(0x43, false); Key(0x43, true); await Task.Delay(100); Key(0xA3, true, 0x1D, true); await Task.Delay(300);
+        Key(0xA3, false, 0x1D, true); await Task.Delay(300); Key(Harmless, false); Key(Harmless, true); await Task.Delay(100); Key(0xA3, true, 0x1D, true); await Task.Delay(300);
         check("right Ctrl with another key is a shortcut", Seen() == "down joined dropped", Seen());
         // As after sleep or the lock screen: what was held no longer counts, and the hooks work again.
         seen.Clear(); Key(0xA3, false, 0x1D, true); await Task.Delay(200); hooks.Renew(); await Task.Delay(300); Key(0xA3, true, 0x1D, true); await Task.Delay(200);
