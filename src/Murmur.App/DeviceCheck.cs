@@ -57,6 +57,7 @@ internal static class DeviceCheck
         await Part("microphone", () => Microphone(Check));
         await Part("the bar", () => Bar(Check, Note));
         await Part("speech files", () => SpeechFiles(Check));
+        await Part("two copies", () => TwoCopies(Check));
         foreach (var k in new ushort[] { 0x7C, 0xA3, 0xA5, 0xA2 }) Key(k, true);
         if (File.Exists(AppLog.FilePath)) { Note("---- log"); foreach (var l in File.ReadLines(AppLog.FilePath).Where(l => l.Length > 0 && char.IsDigit(l[0])).TakeLast(40)) Note(l.Length > 300 ? l[..300] : l); }
         Note($"{failed} failed");
@@ -95,6 +96,11 @@ internal static class DeviceCheck
         hooks.SetKey("rightctrl"); await Task.Delay(200); seen.Clear();
         Key(0xA3, false, 0x1D, true); await Task.Delay(300); Key(0x43, false); Key(0x43, true); await Task.Delay(100); Key(0xA3, true, 0x1D, true); await Task.Delay(300);
         check("right Ctrl with another key is a shortcut", Seen() == "down joined dropped", Seen());
+        // As after sleep or the lock screen: what was held no longer counts, and the hooks work again.
+        seen.Clear(); Key(0xA3, false, 0x1D, true); await Task.Delay(200); hooks.Renew(); await Task.Delay(300); Key(0xA3, true, 0x1D, true); await Task.Delay(200);
+        check("coming back from sleep or the lock screen lets go", Seen() == "down dropped", Seen());
+        seen.Clear(); Key(0xA3, false, 0x1D, true); await Task.Delay(300); Key(0xA3, true, 0x1D, true); await Task.Delay(200);
+        check("and the talk key works again", Seen() == "down up", Seen());
         check("both hooks work", hooks.Problem is null, hooks.Problem ?? "yes");
     }
 
@@ -157,6 +163,25 @@ internal static class DeviceCheck
         bar.Close();
     }
     [DllImport("kernel32.dll")] private static extern nint GetCurrentProcess();
+
+    private static async Task TwoCopies(Action<string, bool, string> check)
+    {
+        const string name = "Murmur.Check"; var asked = 0;
+        // Each stands for a program of its own, so each needs its own thread.
+        var quit = new ManualResetEventSlim(); var up = new ManualResetEventSlim(); var firstRuns = false;
+        var first = new Thread(() =>
+        {
+            using var one = OnlyOne.Become(name); firstRuns = one is not null; one?.Listen(() => Interlocked.Increment(ref asked)); up.Set();
+            quit.Wait(); one?.Quitting(); Thread.Sleep(1500);   // quitting takes a moment
+        }) { IsBackground = true };
+        first.Start(); up.Wait(5000);
+        async Task<(bool Runs, long Ms)> Another() { var c = Stopwatch.StartNew(); var runs = false; var t = new Thread(() => { using var o = OnlyOne.Become(name); runs = o is not null; }) { IsBackground = true }; t.Start(); await Until(() => !t.IsAlive, 12_000); return (runs, c.ElapsedMilliseconds); }
+        var second = await Another(); await Until(() => asked > 0, 1000);
+        check("a second Murmur only opens the settings of the first", firstRuns && !second.Runs && asked == 1, $"first runs {firstRuns}, second runs {second.Runs} after {second.Ms} ms, settings asked {asked} times");
+        quit.Set(); await Task.Delay(300);
+        var third = await Another();
+        check("one started right after Quit runs", third.Runs, $"runs {third.Runs} after {third.Ms} ms");
+    }
 
     private static async Task SpeechFiles(Action<string, bool, string> check)
     {
