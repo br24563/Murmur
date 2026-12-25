@@ -155,32 +155,57 @@ internal static partial class SelfCheck
         for (var n = 0; n < 800; n++) File.WriteAllText(Path.Combine(big, $"file {n:000}.txt"), "");
         try
         {
-            var seen = new List<string>(); var without = 0; var emptyMs = new List<double>();
-            for (var n = 0; n < 12; n++)
+            // Looks without a pause from the moment the window is there. Nothing may count as the whole page before the files are in it.
+            using var eyes = await Task.Run(() => new Screen());
+            var (seen, early) = (new List<string>(), 0);
+            var places = new[] { small, big, empty, small, big, small, big, small, big, "shell:MyComputerFolder", "shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}", "shell:Downloads" };
+            foreach (var place in places)
             {
-                var folder = n % 4 == 3 ? empty : n % 2 == 0 ? small : big;
-                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", folder, null)), CancellationToken.None);
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
+                var c = Stopwatch.GetTimestamp(); var steps = new List<string>(); var last = ""; var had = false; var mine = place.StartsWith(home);
+                while (Ms(c, Stopwatch.GetTimestamp()) < (mine && place != empty ? 6000 : 2000) && !(had && mine))
+                {
+                    if (Front.Current() is not { } f || await Task.Run(() => eyes.Scan(f)) is not { } shot) continue;
+                    var files = shot.Targets.Count(IsFile); had = files > 0;
+                    if (mine && place != empty && Loaded(shot) && !had) early++;
+                    var now = $"{(Loaded(shot) ? "whole" : "waits")} {shot.Targets.Count} controls, {files} files, rows {string.Join("/", shot.Targets.Where(t => t.Role is "listitem" or "row").Take(2).Select(t => Native.Prefix(t.Label, 14)))}";
+                    if (now != last) steps.Add($"{Ms(c, Stopwatch.GetTimestamp()):0} ms: {now}");
+                    last = now;
+                }
+                seen.Add($"{Path.GetFileName(place)} [{string.Join("; ", steps.Take(9))}]");
+                await CloseFront();
+            }
+            Check("File Explorer: a window without its files does not count as loaded", early == 0, $"{early} looks did");
+            foreach (var l in seen) Note("      " + l);
+
+            var (without, times) = (0, new List<string>());
+            foreach (var place in new[] { small, big, empty, small, big, small, big })
+            {
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
                 var c = Stopwatch.GetTimestamp();
                 var sight = await hands.Look(CancellationToken.None);
-                var ms = Ms(c, Stopwatch.GetTimestamp());
-                var files = sight.Targets.Count(t => t.Role is "listitem" or "row" && (t.Label.StartsWith("file ") || t.Label.StartsWith("apple") || t.Label.StartsWith("banana") || t.Label.StartsWith("cherry")));
-                if (folder == empty) emptyMs.Add(ms); else if (files == 0) without++;
-                seen.Add($"{Path.GetFileName(folder)} {files} files of {sight.Targets.Count} in {ms:0} ms");
-                if (n < 4) Note("      explorer: " + await Task.Run(() => Lists(Front.Current())));
-                await Task.Delay(700); CloseFolders(folder); await Task.Delay(300);
+                var files = sight.Targets.Count(IsFile);
+                if (place != empty && files == 0) without++;
+                times.Add($"{Path.GetFileName(place)} {files} files in {Ms(c, Stopwatch.GetTimestamp()):0} ms");
+                await CloseFront();
             }
-            Check("File Explorer: the first look has the files", without == 0 && seen.Count == 12, $"{without} of 9 without; {string.Join(", ", seen)}");
+            Check("File Explorer: the first look has the files", without == 0, $"{without} of 6 without; {string.Join(", ", times)}");
         }
         finally { try { Directory.Delete(home, true); } catch (IOException e) { Note("the first look folder stayed: " + e.Message); } }
     }
 
-    /// <summary>What File Explorer's lists are called and hold, to know what to wait for.</summary>
-    private static string Lists(Front? front)
+    private static bool Loaded(Shot shot) => shot.HasPage;
+    private static bool IsFile(Target t) => t.Role is "listitem" or "row" && System.Text.RegularExpressions.Regex.IsMatch(t.Label, "^(file [0-9]|apple|banana|cherry)");
+
+    /// <summary>Closes the File Explorer window in front, which the check has just opened.</summary>
+    private static async Task CloseFront()
     {
-        if (front is null) return "nothing in front";
-        using var automation = new FlaUI.UIA3.UIA3Automation();
-        var root = automation.FromHandle(front.Hwnd);
-        var found = root.FindAllDescendants(c => c.ByControlType(FlaUI.Core.Definitions.ControlType.List).Or(c.ByControlType(FlaUI.Core.Definitions.ControlType.DataGrid)).Or(c.ByControlType(FlaUI.Core.Definitions.ControlType.Text)));
-        return $"{Native.ClassName(front.Hwnd)}: " + string.Join("; ", found.Take(30).Select(l => { try { return $"{l.ControlType} \"{Native.Prefix(l.Name, 40)}\" class {l.ClassName} id {l.Properties.AutomationId.ValueOrDefault} children {l.FindAllChildren().Length}"; } catch (Exception e) { return e.GetType().Name; } }));
+        if (Front.Current() is not { } f || !f.Exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || Native.ClassName(f.Hwnd) != "CabinetWClass") return;
+        await Task.Delay(300);
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+        for (var n = (int)shell.Windows().Count - 1; n >= 0; n--)
+            try { dynamic w = shell.Windows().Item(n); if ((nint)(long)w.HWND == f.Hwnd) w.Quit(); }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+        await Until(() => Front.Current()?.Hwnd != f.Hwnd, 2000);
     }
 }
