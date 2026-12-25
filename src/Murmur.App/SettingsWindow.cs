@@ -97,7 +97,7 @@ internal sealed class SettingsWindow : Window
         Say(speechState, now is null ? ready ? "Ready" : SpeechSetup.Error ?? $"Needs one download of {SpeechModels.Parakeet.SizeText}. It understands English." : now.Stage switch
         {
             SpeechStage.Downloading => $"Downloading, {now.Done / 1_000_000} of {now.Total / 1_000_000} MB",
-            SpeechStage.Checking => "Checking the download", SpeechStage.Unpacking => "Unpacking", SpeechStage.Loading => "Loading", _ => "Almost done",
+            SpeechStage.Unpacking => "Unpacking and checking", SpeechStage.Loading => "Loading", _ => "Almost done",
         }, ready && now is null ? Look.Good : Look.Ink);
         bar.Value = now?.Fraction ?? 0;
         bar.Visibility = cancel.Visibility = now is null ? Visibility.Collapsed : Visibility.Visible;
