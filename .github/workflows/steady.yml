@@ -1,0 +1,31 @@
+name: Steady
+on: { push: { branches: ["work/throwaway-steady"] } }
+permissions: { contents: read }
+jobs:
+  steady:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        include:
+          - { n: 21, arm: true }
+          - { n: 22, arm: true }
+          - { n: 23, arm: true }
+    runs-on: ${{ matrix.arm && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish src/Murmur.App -c Release -r ${{ matrix.arm && 'win-arm64' || 'win-x64' }} --self-contained true -o out/Murmur
+      - name: Steady
+        shell: pwsh
+        run: |
+          $good = 0; $bad = 0; $hung = 0
+          foreach ($n in 1..5) {
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process out/Murmur/Murmur.exe -ArgumentList "--check-devices", "out/c$n" -PassThru
+            if (-not $p.WaitForExit(240000)) { $hung++; $p.Kill($true) } elseif ($p.ExitCode -ne 0) { $bad++ } else { $good++ }
+            Write-Host "## $n took $([int]$t.Elapsed.TotalSeconds) s"; Get-Content "out/c$n/devices.txt" | Select-String "FAIL|ASLEEP|whole app|answered all|follows"
+          }
+          Write-Host "##RESULT mode steady processes 5 good $good failed $bad hung $hung"
