@@ -1,23 +1,15 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
-using System.Formats.Tar;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using Murmur.Core;
 using SharpCompress.Compressors.BZip2;
 
 namespace Murmur.App;
 
-internal enum SpeechStage { Downloading, Checking, Unpacking, Loading, Ready, Failed }
-
-/// <summary>Where an install is. <see cref="Fraction"/> is 0 to 1 within the stage; bytes are for downloads.</summary>
-internal sealed record SpeechProgress(SpeechStage Stage, double Fraction, long Done = 0, long Total = 0);
-
 /// <summary>
-/// Downloads and installs the speech models into %LOCALAPPDATA%\Murmur\models. Downloads resume (HTTP Range on a
-/// .part file), are checked against the published size and SHA-256, and Parakeet's .tar.bz2 is unpacked there.
+/// Sets up the speech model in %LOCALAPPDATA%\Murmur\models with <see cref="SpeechInstall"/>, and says how far it is.
 /// Only an explicit <see cref="StartInstall"/> (the settings window) downloads anything; the talk key never does.
 /// </summary>
 internal static class SpeechSetup
@@ -37,7 +29,7 @@ internal static class SpeechSetup
     private static CancellationTokenSource? cancel;
     private static SpeechProgress? progressNow;
     private static string? error;
-    private static bool broken;
+    private static bool broken, damaged;
 
     /// <summary>Set by <see cref="Speech"/>: loads the active engine and runs a second of silence through it.</summary>
     internal static Func<CancellationToken, Task>? Warmer;
@@ -47,19 +39,16 @@ internal static class SpeechSetup
         try { Changed?.Invoke(); } catch (Exception e) { Native.Log("speech changed", e); }
     }
 
-    private static bool Installed => SpeechModels.Installed(SpeechModels.Parakeet,
-        rel => { var f = new FileInfo(Path.Combine(ModelsFolder, rel)); return f.Exists ? f.Length : null; },
-        rel => { try { var p = Path.Combine(ModelsFolder, rel); return File.Exists(p) ? File.ReadAllText(p) : null; } catch (IOException) { return null; } });
-
     /// <summary>Speech can be turned into text now.</summary>
-    public static bool Ready { get { lock (gate) if (broken) return false; return Installed; } }
+    public static bool Ready { get { lock (gate) if (broken) return false; return Files.Installed; } }
     public static SpeechProgress? Installing { get { lock (gate) return running is { IsCompleted: false } ? progressNow : null; } }
     public static string? Error { get { lock (gate) return error; } }
 
     /// <summary>The model would not load. It counts as missing until it is installed again.</summary>
-    internal static void MarkBroken(string message)
+    /// <param name="files">The model's own files are to blame, so a new download can help.</param>
+    internal static void MarkBroken(string message, bool files)
     {
-        lock (gate) { broken = true; error = message; }
+        lock (gate) { broken = true; damaged = files; error = message; }
         Raise();
     }
 
@@ -67,6 +56,7 @@ internal static class SpeechSetup
     /// Downloads, checks, unpacks and loads the model. Gives the running install if one is already going.
     /// Cancelling keeps the .part file, so the next start resumes.
     /// </summary>
+    /// <param name="progress">Not used: <see cref="Changed"/> and <see cref="Installing"/> tell how far it is.</param>
     public static Task StartInstall(IProgress<SpeechProgress>? progress, CancellationToken token)
     {
         lock (gate)
@@ -76,7 +66,7 @@ internal static class SpeechSetup
             cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
             error = null;
             var ct = cancel.Token;
-            return running = Task.Run(() => Install(SpeechModels.Parakeet, progress, ct), ct);
+            return running = Task.Run(() => Install(ct), ct);
         }
     }
 
@@ -98,42 +88,33 @@ internal static class SpeechSetup
         return h;
     }
 
-    private static void Report(IProgress<SpeechProgress>? progress, SpeechProgress p)
+    private static void Report(SpeechProgress p)
     {
         lock (gate) progressNow = p;
-        progress?.Report(p);
         Raise();
     }
 
-    private static async Task Install(SpeechModel m, IProgress<SpeechProgress>? progress, CancellationToken token)
+    // true: archives made by parallel bzip2 tools are several bzip2 streams in a row.
+    private static readonly SpeechInstall Files = new(SpeechModels.Parakeet, ModelsFolder, Http,
+        s => new BZip2Stream(s, SharpCompress.Compressors.CompressionMode.Decompress, true), Free, Report);
+
+    private static long? Free()
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(ModelsFolder))!).AvailableFreeSpace; }
+        catch (Exception e) { Native.Log("disk space", e); return null; }
+    }
+
+    private static async Task Install(CancellationToken token)
     {
         try
         {
-            if (!Installed)
-            {
-                Directory.CreateDirectory(ModelsFolder);
-                var download = Path.Combine(ModelsFolder, m.Archive ? m.Id + ".tar.bz2" : m.Files[0]);
-                var part = download + ".part";
-                var have = File.Exists(part) ? new FileInfo(part).Length : 0;
-                if (!File.Exists(download)) CheckSpace(m, have);
-                if (!File.Exists(download) || new FileInfo(download).Length != m.Size)
-                    await Download(m, part, progress, token);
-                else File.Move(download, part, true);   // A finished archive whose unpack stopped: check it again first.
-                await Check(m, part, progress, token);
-                File.Move(part, download, true);
-                if (m.Archive)
-                {
-                    Unpack(m, download, progress, token);
-                    File.Delete(download);
-                }
-            }
-            lock (gate) broken = false;
-            if (Warmer is { } warm)
-            {
-                Report(progress, new SpeechProgress(SpeechStage.Loading, 0));
-                await warm(token);
-            }
-            Report(progress, new SpeechProgress(SpeechStage.Ready, 1));
+            // It would not load before. Perhaps that was the moment, not the files: try once more before downloading all of it again.
+            // The files that are there stay until the new ones are complete.
+            if (Files.Installed && damaged) await Load(token);
+            if (!Files.Installed || damaged) await Files.Run(token);
+            await Load(token);
+            lock (gate) if (broken) throw new Halt(error!);
+            Report(new SpeechProgress(SpeechStage.Ready, 1));
         }
         catch (OperationCanceledException)
         {
@@ -144,154 +125,20 @@ internal static class SpeechSetup
         catch (Exception e)
         {
             Native.Log("speech install", e);
-            var text = e switch
-            {
-                Halt d => d.Message,
-                HttpRequestException or IOException when e is not FileNotFoundException => "Could not download the speech model. Check the internet connection and try again; it goes on where it stopped.",
-                _ => "Could not install the speech model. Try again.",
-            };
+            var text = SpeechInstall.Why(e);
             lock (gate) error = text;
-            Report(progress, new SpeechProgress(SpeechStage.Failed, 0));
+            Report(new SpeechProgress(SpeechStage.Failed, 0));
             throw new Halt(text);
         }
     }
 
-    private static void CheckSpace(SpeechModel m, long have)
+    /// <summary>Loads the model. When that fails, <see cref="Speech"/> calls <see cref="MarkBroken"/>.</summary>
+    private static async Task Load(CancellationToken token)
     {
-        try
-        {
-            var root = Path.GetPathRoot(Path.GetFullPath(ModelsFolder));
-            if (string.IsNullOrEmpty(root)) return;
-            var need = SpeechModels.SpaceNeeded(m) - have;
-            if (new DriveInfo(root).AvailableFreeSpace < need)
-                throw new Halt($"Not enough free disk space for the speech model. It needs about {need / 1_000_000} MB on {root}.");
-        }
-        catch (Halt) { throw; }
-        catch (Exception e) { Native.Log("disk space", e); }
-    }
-
-    /// <summary>Downloads to the .part file, going on from its end when the server allows it.</summary>
-    private static async Task Download(SpeechModel m, string part, IProgress<SpeechProgress>? progress, CancellationToken token)
-    {
-        var have = SpeechModels.ResumeFrom(File.Exists(part) ? new FileInfo(part).Length : 0, m.Size);
-        if (have == m.Size) return;
-        using var request = new HttpRequestMessage(HttpMethod.Get, m.Url);
-        if (have > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        var next = have == 0
-            ? response.StatusCode == HttpStatusCode.OK ? SpeechModels.Next.Restart : SpeechModels.Next.Fail
-            : SpeechModels.AfterRange((int)response.StatusCode, have, response.Content.Headers.ContentRange?.From, have, m.Size);
-        switch (next)
-        {
-            case SpeechModels.Next.Complete: return;
-            case SpeechModels.Next.Fail: throw new HttpRequestException($"Speech model download answered {(int)response.StatusCode}.");
-            case SpeechModels.Next.Restart: have = 0; break;
-        }
-        // Another size than expected means another file. Say so now, not after the whole download.
-        if (response.Content.Headers.ContentLength is { } length && have + length != m.Size)
-        {
-            File.Delete(part);
-            throw new Halt(SpeechModels.Replaced);
-        }
-        await using var output = new FileStream(part, have == 0 ? FileMode.Create : FileMode.Append, FileAccess.Write, FileShare.None, 1 << 20, true);
-        await using var input = await response.Content.ReadAsStreamAsync(token);
-        var buffer = new byte[1 << 20];
-        long got = have, lastShown = -1;
-        while (true)
-        {
-            // A stalled connection fails after a minute instead of hanging; the .part file keeps what came.
-            using var stall = CancellationTokenSource.CreateLinkedTokenSource(token);
-            stall.CancelAfter(TimeSpan.FromSeconds(60));
-            int read;
-            try { read = await input.ReadAsync(buffer, stall.Token); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new HttpRequestException("The speech model download stalled."); }
-            if (read == 0) break;
-            await output.WriteAsync(buffer.AsMemory(0, read), token);
-            got += read;
-            if (got > m.Size) throw new Halt(SpeechModels.Replaced);
-            if (got - lastShown >= m.Size / 400 || got == m.Size)
-            {
-                lastShown = got;
-                Report(progress, new SpeechProgress(SpeechStage.Downloading, (double)got / m.Size, got, m.Size));
-            }
-        }
-    }
-
-    /// <summary>Size and SHA-256 of the whole file against the pinned values. A bad file is deleted, so the next try starts clean.</summary>
-    private static async Task Check(SpeechModel m, string part, IProgress<SpeechProgress>? progress, CancellationToken token)
-    {
-        Report(progress, new SpeechProgress(SpeechStage.Checking, 0));
-        string hex; long size;
-        await using (var input = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, true))
-        {
-            size = input.Length;
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[1 << 20];
-            long done = 0; int read, n = 0;
-            while ((read = await input.ReadAsync(buffer, token)) > 0)
-            {
-                sha.AppendData(buffer, 0, read);
-                done += read;
-                if (++n % 32 == 0) Report(progress, new SpeechProgress(SpeechStage.Checking, (double)done / Math.Max(1, size)));
-            }
-            hex = Convert.ToHexString(sha.GetHashAndReset());
-        }
-        if (SpeechModels.Check(m, size, hex) is { } why)
-        {
-            File.Delete(part);
-            throw new Halt(why);
-        }
-    }
-
-    /// <summary>
-    /// Unpacks only the expected files of the archive into a temporary folder, then moves the folder into place and
-    /// writes the marker last. .NET reads tar itself; bzip2 comes from SharpCompress.
-    /// </summary>
-    private static void Unpack(SpeechModel m, string archive, IProgress<SpeechProgress>? progress, CancellationToken token)
-    {
-        var final = Path.Combine(ModelsFolder, SpeechModels.Home(m));
-        var temp = final + ".unpack";
-        if (Directory.Exists(temp)) Directory.Delete(temp, true);
-        Directory.CreateDirectory(temp);
-        try
-        {
-            using (var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
-            // true: archives made by parallel bzip2 tools are several bzip2 streams in a row.
-            using (var bz = new BZip2Stream(file, SharpCompress.Compressors.CompressionMode.Decompress, true))
-            using (var tar = new TarReader(bz))
-            {
-                var written = new HashSet<string>();
-                var buffer = new byte[1 << 20];
-                var shown = -1;
-                while (tar.GetNextEntry() is { } entry)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) || entry.DataStream is null) continue;
-                    if (SpeechModels.Entry(m, entry.Name) is not { } name) continue;
-                    using (var output = File.Create(Path.Combine(temp, name)))
-                    {
-                        int read;
-                        while ((read = entry.DataStream.Read(buffer, 0, buffer.Length)) > 0)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            output.Write(buffer, 0, read);
-                            var pct = (int)(100 * file.Position / Math.Max(1, file.Length));
-                            if (pct != shown) { shown = pct; Report(progress, new SpeechProgress(SpeechStage.Unpacking, pct / 100.0)); }
-                        }
-                    }
-                    written.Add(name);
-                }
-                if (m.Files.Any(f => !written.Contains(f))) throw new Halt("The speech model archive is missing files. Try again.");
-            }
-            if (Directory.Exists(final)) Directory.Delete(final, true);
-            Directory.Move(temp, final);
-            File.WriteAllText(Path.Combine(final, SpeechModels.Marker), m.Sha256);
-        }
-        catch
-        {
-            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception e) { Native.Log("unpack cleanup", e); }
-            throw;
-        }
+        lock (gate) { broken = damaged = false; error = null; }
+        if (Warmer is not { } warm) return;
+        Report(new SpeechProgress(SpeechStage.Loading, 0));
+        try { await warm(token); } catch (Halt) when (broken) { }
     }
 
     /// <summary><see cref="RuntimeText"/> for this PC's processor (x64 or arm64).</summary>

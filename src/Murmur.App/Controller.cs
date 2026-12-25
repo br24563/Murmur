@@ -45,6 +45,8 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     private TaskCompletionSource<bool>? answer;
     private DispatcherTimer? hide, talkTimer;
     private bool talkShown, micOn;
+    /// <summary>The words are being read, which can take a second or two.</summary>
+    private bool reading;
     private long grace;
     /// <summary>Goes up with each new thing the owner does, so late news from an old request is dropped.</summary>
     private int turn;
@@ -55,24 +57,25 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     {
         Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings or quit.
-        Try("tray", () => tray = new Tray(this));
-        Try("bar", () => { bar = new Overlay(); bar.Answered += Reply; Changed += () => bar.Show(this); });
-        Try("typed box", () =>
+        Try("start tray", () => tray = new Tray(this));
+        Try("start bar", () => { bar = new Overlay(); bar.Answered += Reply; Changed += () => { if (Visible) bar.Show(new(Status, Question is not null, Listening, Bad, Running, LastApp)); else bar.Away(Running); }; });
+        Try("start typed box", () =>
         {
             box = new AskBox();
             box.Sent += (text, app) => { box.Hide(); if (app != 0) Raise(app); Handle(text); };
         });
-        Try("hooks", () =>
+        Try("start hooks", () =>
         {
             hooks = new Hooks(ui, Settings.TalkKey);
             hooks.Talk += (down, alone) => { if (down) TalkDown(); else _ = TalkUp(alone); };
-            hooks.TalkJoined += () => { if (!talkShown) DropTalk(); };
+            // With another key it will not become a request, so it stops listening now.
+            hooks.TalkJoined += DropTalk;
             hooks.Touched += Touched;
             hooks.Front += hwnd => Hands.LastApp = hwnd;
             hooks.Health += _ => window?.Refresh();
             if (Front.Current() is { } f) Hands.LastApp = f.Hwnd;
         });
-        Try("messages", () =>
+        Try("start messages", () =>
         {
             // A hidden window hears about the lock screen and sleep: nobody watches the screen then, so everything stops.
             messages = new HwndSource(new HwndSourceParameters("Murmur messages") { Width = 0, Height = 0, WindowStyle = 0, ExtendedWindowStyle = (int)WS_EX_TOOLWINDOW });
@@ -80,11 +83,12 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
             WTSRegisterSessionNotification(messages.Handle, NOTIFY_FOR_THIS_SESSION);
         });
         speech.DeviceId = Settings.Microphone;
+        speech.Lost += why => ui.BeginInvoke(() => { if (micOn) { DropTalk(); Tell(why, true); } });
         _ = Begin();
         if (!SpeechSetup.Ready) ui.BeginInvoke(OpenSettings, DispatcherPriority.ApplicationIdle);
     }
 
-    private static void Try(string part, Action start) { try { start(); } catch (Exception e) { AppLog.Error("start " + part, e); } }
+    private static void Try(string part, Action start) { try { start(); } catch (Exception e) { AppLog.Error(part, e); } }
 
     private async Task Begin()
     {
@@ -98,6 +102,8 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     private nint OnMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         if ((msg == WM_WTSSESSION_CHANGE && (int)wParam is WTS_SESSION_LOCK or WTS_CONSOLE_DISCONNECT or WTS_REMOTE_DISCONNECT) || (msg == WM_POWERBROADCAST && (int)wParam == PBT_APMSUSPEND)) Stop();
+        // Back again: Windows may have dropped the hooks meanwhile, and a key held before was let go unseen.
+        if ((msg == WM_WTSSESSION_CHANGE && (int)wParam is WTS_SESSION_UNLOCK or WTS_CONSOLE_CONNECT or WTS_REMOTE_CONNECT) || (msg == WM_POWERBROADCAST && (int)wParam == PBT_APMRESUMEAUTOMATIC)) hooks?.Renew();
         return 0;
     }
 
@@ -156,7 +162,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     private void Touched(bool escape)
     {
         if (Question is not null) { if (escape) Reply(false); return; }
-        if (Running && Environment.TickCount64 > grace) { Stop(); Tell("Stopped", false); }
+        if ((Running || reading) && Environment.TickCount64 > grace) { Stop(); Tell("Stopped", false); }
     }
 
     private void TalkDown()
@@ -194,6 +200,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         if (!talkShown || !alone || !speech.Recording) { DropTalk(); return; }
         talkShown = micOn = Listening = false;
         var mine = ++turn;
+        reading = true; grace = Environment.TickCount64 + 700;
         Set("One moment");
         try
         {
@@ -208,6 +215,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
             AppLog.Error("transcribe", e);
             if (mine == turn) Tell(e is Halt ? e.Message : "Speech to text failed. Use Type a request in the tray menu.", true);
         }
+        finally { if (mine == turn) reading = false; }
     }
 
     // ---- one request -----------------------------------------------------------------------------------------------
@@ -224,8 +232,8 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     {
         Running = true; grace = Environment.TickCount64 + 700;
         Set(words);
-        // The request before this one must have let go first.
-        await before;
+        // The request before this one must have let go first. How it ended does not matter here.
+        await before.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         if (mine != turn) return;
         if (hooks is not null) hooks.Watching = true;
         run.Show = line => { if (mine == turn && Question is null) Set(line); };
@@ -269,8 +277,10 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     /// <summary>Ends the request and any open question at once.</summary>
     private void Stop(bool keepMicrophone)
     {
-        turn++;
-        cancel?.Cancel(); cancel = null;
+        turn++; reading = false;
+        // Whoever listens for the stop may fail, and everything below must still happen.
+        try { cancel?.Cancel(); } catch (AggregateException e) { AppLog.Error("stop", e); }
+        cancel = null;
         var open = answer; answer = null; Question = null;
         open?.TrySetResult(false);
         if (!keepMicrophone) DropTalk();
@@ -304,19 +314,22 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
 
     // ---- for the self-check ----
     internal void UseForCheck(IBrain ai) { runner = new Runner(Hands, ai, ai); problem = null; }
-    internal PointD? YesAt => Question is null ? null : bar?.YesAt;
+    internal PointD? YesAt => Question is null || bar is not { Answerable: true } ? null : bar.YesAt;
 
     public void RemoveTray() { tray?.Dispose(); tray = null; }
 
     public void Dispose()
     {
-        Stop();
-        SpeechSetup.Cancel();
-        Screen.RestoreAppAccessibility();
-        runner?.Use(new NoBrain(), new NoBrain());
-        hooks?.Dispose(); speech.Dispose(); Hands.Dispose();
-        if (messages is not null) { WTSUnRegisterSessionNotification(messages.Handle); messages.Dispose(); }
-        RemoveTray();
+        // Each part on its own: the microphone, the AI's program and the screen reader setting must not stay behind because another part failed.
+        Try("stop", Stop);
+        Try("stop setup", SpeechSetup.Cancel);
+        Try("stop screen reader", Screen.RestoreAppAccessibility);
+        Try("stop AI", () => runner?.Use(new NoBrain(), new NoBrain()));
+        Try("stop hooks", () => hooks?.Dispose());
+        Try("stop speech", speech.Dispose);
+        Try("stop hands", Hands.Dispose);
+        Try("stop messages", () => { if (messages is not null) { WTSUnRegisterSessionNotification(messages.Handle); messages.Dispose(); } });
+        Try("stop tray", RemoveTray);
     }
 
     /// <summary>Takes the place of the AIs at the end, which stops their programs.</summary>
