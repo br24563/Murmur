@@ -5,7 +5,7 @@ namespace Murmur.CodexCheck;
 /// <summary>Looks at the list of processes about 40 times a second and keeps every program that Codex started, at any depth.</summary>
 public sealed class Watch : IDisposable
 {
-    private readonly HashSet<int> before = [.. All().Select(p => p.Id)];
+    private readonly HashSet<(int Id, int Parent, string Name)> before = [.. All()];
     private readonly HashSet<string> seen = [];
     private readonly CancellationTokenSource end = new();
     private readonly Thread thread;
@@ -21,9 +21,11 @@ public sealed class Watch : IDisposable
         while (!end.Token.WaitHandle.WaitOne(25))
         {
             var all = All(); Looks++;
+            // Windows gives the number of an ended process to a new one, so an ended one is forgotten at once.
+            before.IntersectWith(all);
             // Codex itself is started by this program. All below it was started by Codex. A process from before cannot be one of them.
-            var family = all.Where(p => p.Parent == Environment.ProcessId && !before.Contains(p.Id)).Select(p => p.Id).ToHashSet(); var own = family.ToHashSet();
-            for (var grown = true; grown;) { grown = false; foreach (var p in all) if (!before.Contains(p.Id) && family.Contains(p.Parent) && family.Add(p.Id)) grown = true; }
+            var family = all.Where(p => p.Parent == Environment.ProcessId && !before.Contains(p)).Select(p => p.Id).ToHashSet(); var own = family.ToHashSet();
+            for (var grown = true; grown;) { grown = false; foreach (var p in all) if (!before.Contains(p) && family.Contains(p.Parent) && family.Add(p.Id)) grown = true; }
             lock (seen) foreach (var p in all) if (family.Contains(p.Id) && !own.Contains(p.Id)) seen.Add(p.Name);
         }
     }

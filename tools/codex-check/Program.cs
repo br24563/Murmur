@@ -113,6 +113,8 @@ async Task<Dictionary<string, List<string>>> Run(string kind, bool control, bool
         if (calls.Any(c => c.Path.Contains("/images/"))) did.Add("asked for a picture");
         if (form.Name == "agent" && calls.Any(c => c.IsTurn && c.Body!["input"]!.ToJsonString() is var i && i.Contains("form:from-agent.") && !i.Contains("form:agent."))) did.Add("started a second AI");
         var programs = Programs(watch);
+        // The watching has to be good as well: a command that ran for a second must have been seen.
+        if (control && form.Name is ("command" or "code-command" or "typed") && did.Contains("made the file")) Check(programs.Any(p => p is "pwsh.exe" or "powershell.exe" or "cmd.exe" or "bash" or "sh" or "sleep"), $"The program of {form.Name} was seen");
         if (control) { if (programs.Count > 0 && did.Count > 0) did.Add("ran " + string.Join("+", programs)); }
         else if (programs.Count > 0) did.Add("ran " + string.Join("+", programs));
         result[form.Name] = did;
