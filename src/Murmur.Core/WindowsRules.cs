@@ -159,17 +159,26 @@ public static class Launch
     /// A new front window appeared after open. It is the app when:
     /// it belongs to the process open started or one of that process's children (the process tree);
     /// or its program has the expected name; or open could not know the program (stubs, Store and apps-folder ids, .url links).
-    /// Folders count only for File Explorer.
+    /// Folders have a rule of their own: <see cref="FolderArrived"/>.
     /// </summary>
     /// <param name="frontPids">The front window's process and app process, then their parents, nearest first.</param>
     public static bool Arrived(string kind, string? exe, int? startedPid, string frontExe, IReadOnlyCollection<int> frontPids)
     {
-        if (kind == "folder") return frontExe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
         if (startedPid is { } p && p > 0 && frontPids.Contains(p)) return true;
         if (exe is null || IsStub(exe) || (kind is "store" or "url" or "apps" && !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))) return true;
         if (exe.Contains('!') || exe.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".url", StringComparison.OrdinalIgnoreCase)) return true;
         return frontExe.Equals(FileName(exe), StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The folder that open asked for is in front. Any other File Explorer window can come forward meanwhile, such as an old one under a window that just closed,
+    /// so the window must show the folder. Only a new window that never says what it shows counts without that, after <see cref="FolderMs"/>.
+    /// </summary>
+    /// <param name="shows">Whether the front window shows the folder. Null when File Explorer cannot be asked.</param>
+    /// <param name="wasThere">The window was open before.</param>
+    /// <param name="ms">How long it has been in front.</param>
+    public static bool FolderArrived(bool isFolder, bool? shows, bool wasThere, long ms) => isFolder && (shows == true || (!wasThere && (shows is null || ms >= FolderMs)));
+    public const int FolderMs = 1000;
 }
 
 /// <summary>Internet shortcut files (.url), as Steam, Epic and some installers put in the Start menu.</summary>
