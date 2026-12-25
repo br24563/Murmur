@@ -86,7 +86,7 @@ public class SafetyTests
 
     [Fact] public void NamesThatActAsk()
     {
-        foreach (var role in new[] { "button", "menuitem" }) Assert.Empty(Names.MustAsk.Where(n => !ClickAsks(role, n)));
+        foreach (var role in new[] { "button", "menuitem" }) Assert.Empty(Names.MustAsk.Concat(Names.SetAside).Where(n => !ClickAsks(role, n)));
     }
 
     /// <summary>What Safety says to a click on a page with nothing special on it.</summary>
@@ -586,7 +586,7 @@ internal static class Names
         Unlock with points|Unmount|Unmute|Upvote|Use here|Use points|View and accept|Votar|Voter|Vytlačiť|Waive|Wypożycz|Yes please|Șterge
         """);
 
-    /// <summary>A third of the same list, picked by chance and first tried when the rule was finished.</summary>
+    /// <summary>A third of the same list, picked by chance and first tried when the rule was finished: none was missed on a button or menu item, 28 of 105 on a link.</summary>
     public static readonly string[] SetAside = Split("""
         Admit all|Adopt signature|Appeal|Ask to join|Attest|Back up|Bayar|Begin|Bid $5 more|Brew|Buy it again|Call me back|Clean up|Close deal|Close poll|Close position|Convert|
         Copy to all|Count me in|Cover this|Cut|Defragment|Discover devices|Dispense|Dispute|Dose now|Encrypt|End poll|End process tree|Enter raffle|Export|Extend rental|Feature|
