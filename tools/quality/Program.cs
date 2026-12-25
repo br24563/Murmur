@@ -4,7 +4,7 @@ using System.Text.Json;
 using Murmur.Core;
 using Murmur.Quality;
 
-// How well does Claude plan? Real ClaudeSession, Prompt, Step and Runner against a pretend PC. See README.md.
+// How well does Claude plan? Real ClaudeSession, Prompt, Step and Runner against a pretend PC. See RESULTS.md.
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 var home = Home();
 var (screens, all) = Cases.Load(Path.Combine(home, "cases"));
