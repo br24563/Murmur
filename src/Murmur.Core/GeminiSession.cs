@@ -84,12 +84,12 @@ public sealed class GeminiSession : IBrain, IDisposable
             if ((first["delta"] as JsonObject)?["content"] is JsonValue c && c.TryGetValue<string>(out var more)) foreach (var l in reply.Add(more)) say(l);
             if (first["finish_reason"] is JsonValue f && f.TryGetValue<string>(out var why))
             {
-                if (why != "stop") throw new BrainError("Gemini's answer was cut off.");
+                if (why != "stop") throw new BrainError("Gemini's answer was cut off. Try again.");
                 ended = true;
             }
         }
         // Half a line must never run as a step.
-        if (!ended) throw new BrainError("Gemini's answer broke off.");
+        if (!ended) throw new BrainError("Gemini's answer broke off. Try again.");
         foreach (var l in reply.End()) say(l);
     }
 
@@ -99,12 +99,12 @@ public sealed class GeminiSession : IBrain, IDisposable
         var badKey = body.Contains("api key", StringComparison.OrdinalIgnoreCase) || body.Contains("auth key", StringComparison.OrdinalIgnoreCase);
         return new(code switch
         {
-            400 when badKey => "Google did not accept the API key.",
-            401 or 403 => "Google did not accept the API key.",
-            400 => $"Google did not take the request for {model}.",
-            404 => $"Google does not offer the model {model} to this key.",
+            400 when badKey => "Google did not accept the API key. Check it in Settings.",
+            401 or 403 => "Google did not accept the API key. Check it in Settings.",
+            400 => $"Google did not take the request for {model}. Try again, or choose another AI in Settings.",
+            404 => $"Google does not offer the model {model} to this key. Use another key or AI in Settings.",
             429 => $"Your Google account reached its limit for {model}. Wait a little. Some models need billing turned on.",
-            _ => $"Gemini answered with error {code}.",
+            _ => $"Gemini answered with error {code}. Try again in a minute.",
         });
     }
 
@@ -114,7 +114,7 @@ public sealed class GeminiSession : IBrain, IDisposable
         _ when token.IsCancellationRequested => new OperationCanceledException(token),
         OperationCanceledException or TimeoutException => new BrainError("Gemini took too long, so I stopped. Try again."),
         HttpRequestException or IOException => new BrainError("Gemini cannot be reached. Check the internet connection."),
-        _ => new BrainError("The connection to Gemini failed."),
+        _ => new BrainError("The connection to Gemini failed. Try again."),
     };
 
     // ---- the key ---------------------------------------------------------------------------------------------------

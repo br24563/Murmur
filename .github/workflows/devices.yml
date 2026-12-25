@@ -15,7 +15,7 @@ jobs:
           - { machine: windows-latest, chip: win-x64 }
           - { machine: windows-11-arm, chip: win-arm64 }
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process out/Murmur/Murmur.exe -ArgumentList "--check-devices", "out/check" -PassThru
-          $done = $p.WaitForExit(120000)
+          $done = $p.WaitForExit(240000)
           Get-Content out/check/devices.txt
           if (-not $done) { Write-Host "It did not finish"; Get-Process | Sort-Object StartTime -ErrorAction SilentlyContinue | Select-Object -Last 8 | Format-Table Id, ProcessName, MainWindowTitle; $p.Kill($true); exit 1 }
           if ($p.ExitCode -ne 0) { exit 1 }

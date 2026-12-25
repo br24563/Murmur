@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Murmur.Core.Tests" />
+    <InternalsVisibleTo Include="Murmur.Quality" />
   </ItemGroup>
 </Project>

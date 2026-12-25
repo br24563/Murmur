@@ -24,7 +24,10 @@ internal sealed record Shot(Front Front, RectD Window, IReadOnlyList<Item> Items
     /// False when only the title bar and window buttons answered. Browsers and Electron apps count only once a web page
     /// Document with children is there: before that, the page has not turned on UI Automation yet.
     /// </summary>
-    public bool HasPage => Web ? WebReady : Items.Any(i => i.Target.Role != "menu" && i.Target.Role != "window button");
+    public bool HasPage => Web ? WebReady : Loading.Shown(Folder, Targets, SaysEmpty);
+    /// <summary>A folder in File Explorer, and whether it says that it is empty.</summary>
+    public bool Folder { get; init; }
+    public bool SaysEmpty { get; init; }
     /// <summary>Chrome or Gecko parts were seen: a browser, an Electron app or a web view.</summary>
     public bool Web { get; init; }
     /// <summary>A web page Document with at least one child was seen.</summary>
@@ -307,7 +310,7 @@ internal sealed class Screen : IDisposable
         var found = new List<(AutomationElement El, Info Info, string Role, bool KidsCached, bool Page)>();
         RectD frame;
         int index = 0, total;
-        bool web = false, webReady = false;
+        bool web = false, webReady = false, empty = false;
         var items = new List<Item>();
         var walkMs = budgetMs * 85 / 100;
         using (cache.Activate())
@@ -327,6 +330,7 @@ internal sealed class Screen : IDisposable
                 // Scrolled away or outside the window: skip it and everything in it. Menus may hang outside.
                 if (inWindow && !isRoot && !Empty(box) && !Intersects(box, frame) && info.Type != ControlType.Menu) continue;
                 if (info.Framework is "Chrome" or "Gecko") web = true;
+                if (info.Type == ControlType.Text && info.Id.StartsWith("EmptyText", StringComparison.Ordinal)) empty = true;
                 if (Role(info, parent) is { } role && box.Width > 2 && box.Height > 2 && info.Enabled && !info.Offscreen)
                     found.Add((node, info, role, kidsCached, page));
                 if (Leaves.Contains(info.Type) || info.Editable || (info.Type == ControlType.Document && !IsPage(info))) continue;
@@ -347,7 +351,7 @@ internal sealed class Screen : IDisposable
                 items.Add(new Item(new Target(role, label, role is "checkbox" or "radio" ? Checked(el, role) : null, info.Box), el, page));
             }
         }
-        return new Shot(front, frame, items, index == total && !TimedOut, clock.Elapsed.TotalMilliseconds) { Web = web, WebReady = webReady };
+        return new Shot(front, frame, items, index == total && !TimedOut, clock.Elapsed.TotalMilliseconds) { Web = web, WebReady = webReady, Folder = Loading.IsFolder(front.Exe, Native.ClassName(front.Hwnd)), SaysEmpty = empty };
     }
 
     /// <summary>The control that has the keyboard, when it belongs to this app.</summary>

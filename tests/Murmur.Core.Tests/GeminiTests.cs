@@ -45,8 +45,8 @@ public class GeminiTests
 
     [Theory, MemberData(nameof(BadKeys))] public async Task ABadKeySaysSo(string body)
     {
-        Assert.Equal("Google did not accept the API key.", (await Ask(400, body)).Error);
-        Assert.Equal("Google did not accept the API key.", await GeminiSession.Problem("k", new FakeGoogle(400, body)));
+        Assert.Equal("Google did not accept the API key. Check it in Settings.", (await Ask(400, body)).Error);
+        Assert.Equal("Google did not accept the API key. Check it in Settings.", await GeminiSession.Problem("k", new FakeGoogle(400, body)));
     }
 
     [Fact] public async Task ProblemsArePlainAndNeverShowTheKey()
