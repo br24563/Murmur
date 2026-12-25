@@ -7,7 +7,6 @@ public readonly record struct PointD(double X, double Y);
 /// <summary>A rectangle on the desktop, top left origin. Stands in for CGRect.</summary>
 public readonly record struct RectD(double X, double Y, double Width, double Height)
 {
-    public static readonly RectD Zero = new(0, 0, 0, 0);
     public double MinX => X;
     public double MinY => Y;
     public double MaxX => X + Width;

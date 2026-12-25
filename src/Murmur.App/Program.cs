@@ -6,7 +6,6 @@ namespace Murmur.App;
 
 internal static class Program
 {
-    private const string Name = "Local\\Murmur.OnlyOne", ShowName = "Local\\Murmur.ShowSettings";
     private static Controller? running;
 
     [STAThread]
@@ -16,17 +15,10 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { AppLog.Error("task", e.Exception); e.SetObserved(); };
         var check = Array.IndexOf(args, "--check");
 
-        using var only = new Mutex(true, Name, out var first);
-        if (!first)
-        {
-            // Murmur runs already. Started again, it opens the settings of the running one.
-            AllowSetForegroundWindow(ASFW_ANY);
-            if (EventWaitHandle.TryOpenExisting(ShowName, out var show)) using (show) show.Set();
-            return 0;
-        }
+        using var only = OnlyOne.Become("Murmur");
+        if (only is null) return 0;
         AppLog.Info("start", $"Murmur {typeof(Program).Assembly.GetName().Version} on {Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}");
         ClaudeSession.Diagnostics = text => AppLog.Info("claude", text);
-        using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) =>
@@ -41,10 +33,65 @@ internal static class Program
             app.Startup += async (_, _) => app.Shutdown(await SelfCheck.Run(check + 1 < args.Length ? args[check + 1] : "."));
             return app.Run();
         }
+        if (Array.IndexOf(args, "--check-devices") is >= 0 and var devices)
+        {
+            app.Startup += async (_, _) => app.Shutdown(await DeviceCheck.Run(devices + 1 < args.Length ? args[devices + 1] : "."));
+            return app.Run();
+        }
         var main = running = new Controller(app.Dispatcher);
         app.Startup += (_, _) => main.Start();
-        app.Exit += (_, _) => main.Dispose();
-        new Thread(() => { while (signal.WaitOne()) app.Dispatcher.BeginInvoke(main.OpenSettings); }) { IsBackground = true }.Start();
+        app.Exit += (_, _) => { only.Quitting(); main.Dispose(); };
+        only.Listen(() => app.Dispatcher.BeginInvoke(main.OpenSettings));
         return app.Run();
     }
+}
+
+/// <summary>Murmur runs once. Started again, it opens the settings of the running one, or waits for one that is just quitting.</summary>
+internal sealed class OnlyOne : IDisposable
+{
+    private readonly Mutex mine;
+    private readonly EventWaitHandle knock;
+    private volatile bool quitting;
+    private Thread? listener;
+
+    private OnlyOne(Mutex mine, EventWaitHandle knock) { this.mine = mine; this.knock = knock; }
+
+    /// <summary>Null when another one runs. Call it and <see cref="Dispose"/> on the same thread.</summary>
+    public static OnlyOne? Become(string name)
+    {
+        string only = $"Local\\{name}.OnlyOne", settings = $"Local\\{name}.ShowSettings";
+        try
+        {
+            var mutex = new Mutex(false, only);
+            for (var n = 0; n < 50; n++)
+            {
+                bool first;
+                try { first = mutex.WaitOne(200); } catch (AbandonedMutexException) { first = true; }   // the one before crashed
+                if (first) return new(mutex, new EventWaitHandle(false, EventResetMode.AutoReset, settings));
+                AllowSetForegroundWindow(ASFW_ANY);
+                // No event: it is just starting or quitting. Look again.
+                if (EventWaitHandle.TryOpenExisting(settings, out var show)) { using (show) show.Set(); break; }
+            }
+            mutex.Dispose();
+        }
+        // One that runs as administrator does not let this one near.
+        catch (UnauthorizedAccessException e) { AppLog.Error("only one", e); }
+        return null;
+    }
+
+    public void Listen(Action asked)
+    {
+        listener = new Thread(() => { while (knock.WaitOne() && !quitting) asked(); }) { IsBackground = true };
+        listener.Start();
+    }
+
+    /// <summary>From here on a new Murmur waits for this one to end, so starting it right after Quit works.</summary>
+    public void Quitting()
+    {
+        if (quitting) return;
+        quitting = true;
+        knock.Set(); listener?.Join(1000); knock.Dispose();
+    }
+
+    public void Dispose() { Quitting(); mine.ReleaseMutex(); mine.Dispose(); }
 }

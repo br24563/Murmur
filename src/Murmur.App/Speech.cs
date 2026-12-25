@@ -14,6 +14,8 @@ internal sealed class Speech : IDisposable
 
     public bool Recording => mic.Taking;
     public string? DeviceId { get => mic.DeviceId; set => mic.DeviceId = value; }
+    /// <summary>Recording cannot go on, and why. On a worker thread.</summary>
+    public event Action<string>? Lost { add => mic.Lost += value; remove => mic.Lost -= value; }
     public List<MicDevice> Devices() => mic.Devices();
 
     public Speech()
@@ -25,7 +27,7 @@ internal sealed class Speech : IDisposable
     private static async Task Quiet(Task t) { try { await t; } catch (Exception e) { AppLog.Error("speech warm-up", e); } }
 
     /// <summary>Opens the microphone. False when there is none or Windows privacy settings block it.</summary>
-    public bool Start() { Stop(); return mic.Begin(); }
+    public bool Start() => mic.Begin();
     public void Stop() => mic.Abort();
 
     /// <summary>Records a moment more, stops and gives the audio (16 kHz mono), or null for a tap or a stop. <c>Why</c> says what went wrong.</summary>
@@ -70,12 +72,20 @@ internal sealed class Speech : IDisposable
         config.ModelConfig.NumThreads = AudioMath.Threads(Environment.ProcessorCount);
         config.ModelConfig.Provider = "cpu";
         config.DecodingMethod = "greedy_search";
-        try { return recognizer = new OfflineRecognizer(config); }
+        try
+        {
+            var made = new OfflineRecognizer(config);
+            // With damaged files the library makes an empty recognizer and says nothing.
+            using (var probe = made.CreateStream()) if (probe.Handle != 0) return recognizer = made;
+            made.Dispose();
+            throw new InvalidDataException("The speech library refused the model files.");
+        }
         catch (Exception e)
         {
             AppLog.Error("speech load", e);
-            var why = MissingRuntime(e) ? SpeechSetup.RuntimeMessage : "The speech model could not load. Set it up again in Murmur's settings.";
-            SpeechSetup.MarkBroken(why);
+            var runtime = MissingRuntime(e);
+            var why = runtime ? SpeechSetup.RuntimeMessage : "The speech model could not load. Set it up again in Murmur's settings.";
+            SpeechSetup.MarkBroken(why, !runtime);
             throw new Halt(why);
         }
     }
