@@ -278,8 +278,6 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             case Step.Type t:
             {
                 t = t with { Text = t.Text.Replace("\r\n", "\n").Replace('\r', '\n') };
-                // Browsers say late that Tab moved the keyboard, so what follows it could land in a password field.
-                if (t.Text.Contains('\t')) throw new Miss("A Tab inside text can jump into another field. Type into each field by its number.");
                 if (t.N is { } n)
                 {
                     job.Moved = default;
@@ -302,20 +300,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 Front(sight, token);
                 Typed(sight, t.Text);
                 var fresh = job.History.LastOrDefault()?.StartsWith("typed", StringComparison.Ordinal) != true;
-                // A line break can move the keyboard as well. If the first one does not, the field takes several lines.
-                var first = t.Text.IndexOf('\n') + 1;
-                if (first > 0 && t.Text[first..].Trim().Length > 0)
-                {
-                    await hands.Type(t.Text[..first], sight, fresh, token);
-                    job.Moved = (true, focus);
-                    var now = await Settled(job);
-                    if (now is not null && Safety.Secret(now)) throw new Halt(Safety.NoPassword);
-                    if (now?.Role != focus.Role || now.Label != focus.Label) throw new Miss("The line break moved the cursor, so I typed only the first line.");
-                    Front(sight, token);
-                    await hands.Type(t.Text[first..], sight, false, token);
-                }
-                else await hands.Type(t.Text, sight, fresh, token);
-                if (first > 0) job.Moved = (true, focus);
+                await Pieces(job, t.Text, focus, sight, fresh);
                 return $"typed {Text.Count(t.Text)} characters";
             }
             case Step.Key k:
@@ -348,6 +333,37 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 return await hands.Scroll(s.Lines, sight, token) ? $"scrolled {s.Lines}" : $"scrolled {s.Lines}, but the page did not move: that is its end";
         }
         return null;
+    }
+
+    /// <summary>
+    /// Types a text whose check is done. A Tab goes out as a step of its own, and so does the first line break: apps say late that the keyboard
+    /// moved, and what follows could land in a password field. If the first line break moves nothing, the field takes several lines.
+    /// </summary>
+    private async Task Pieces(Job job, string rest, Target focus, Sight sight, bool fresh)
+    {
+        var token = job.Token;
+        var lines = false;
+        while (true)
+        {
+            var cut = lines ? rest.IndexOf('\t') : rest.IndexOfAny(['\t', '\n']);
+            if (cut < 0) { if (rest.Length > 0) await hands.Type(rest, sight, fresh, token); return; }
+            var tab = rest[cut] == '\t';
+            var piece = rest[..(tab ? cut : cut + 1)];
+            rest = rest[(cut + 1)..];
+            if (piece.Length > 0) await hands.Type(piece, sight, fresh, token);
+            fresh = false;
+            if (tab) { Front(sight, token); await hands.Press(["tab"], token); }
+            job.Moved = (true, focus);
+            if (rest.Length == 0) return;
+            var now = await Settled(job) ?? throw new Miss("I can't tell where the cursor went, so I typed only the first part. Type into each field by its number.");
+            if (Safety.Secret(now)) throw new Halt(Safety.NoPassword);
+            var same = now.Role == focus.Role && now.Label == focus.Label;
+            if (tab ? same && focus.Role != "textarea" || !now.IsField : !same) throw new Miss("The cursor did not go where the text needs it, so I typed only the first part. Type into each field by its number.");
+            // The Yes was for the first field. One that runs code needs its own.
+            if (!same && Safety.Check(new Step.Type(null, string.Join(" ", rest.Split('\n', '\t'))), null, now, sight.Exe) is not Verdict.Allow) throw new Miss("That field needs its own step. Type into it by its number.");
+            focus = now; lines = !tab;
+            Front(sight, token);
+        }
     }
 
     /// <summary>

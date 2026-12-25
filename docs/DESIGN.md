@@ -25,7 +25,7 @@ The engine only knows the `IHands` interface, so the tests run it against a pret
 2. A refused step ends the request. "No" does too, and so does a minute without an answer.
 3. After a Yes, the window, its title, amounts and questions, the fields and the control (same place, same neighbours) are checked again. If something changed while the question was up, nothing happens.
 4. A click only lands on a control that still has the name the AI gave.
-5. Password fields are never typed into, by text or by keys. A field that is only named like one counts too. Text with a Tab in it is not typed, and after a step that can move the keyboard Murmur waits until it is known where it went.
+5. Password fields are never typed into, by text or by keys. A field that is only named like one counts too. After a step that can move the keyboard, also a Tab or line break inside text, Murmur waits until it is known where it went.
 6. Text on screen cannot pick a web address the owner did not say.
 7. Half an answer from an AI never runs as a step.
 8. Stopping ends everything, also an open question.

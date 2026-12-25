@@ -266,12 +266,21 @@ public class SafetyTests
         }
     }
 
-    [Fact] public async Task ATabInTextIsNotTyped()
+    [Fact] public async Task ATabInTextIsAStepOfItsOwn()
     {
         // Seen in Chrome: after "anna", Tab, the letters went into the password field, because the browser reports the move late.
-        var (end, b) = await Plan(_ => { }, "type \"anna\\tabc123\"", "done");
-        Assert.Equal(Done(), end); Assert.Empty(b.PC.Log); Assert.Empty(b.Questions); Assert.Contains("Type into each field by its number", b.Brain.Turns[^1]);
-        Assert.True(Safety.Check(new Step.Type(null, "a\tb"), null, Field("Name"), Browser) is Verdict.Deny);
+        foreach (var (name, next, log) in new (string, Target?, string[])[]
+        {
+            ("a password", new("password", "Password"), ["type anna", "key tab"]), ("a field", Field("City"), ["type anna", "key tab", "type abc123"]), ("a button", Button("Send"), ["type anna", "key tab"]),
+            ("a console", Field("Console prompt"), ["type anna", "key tab"]), ("nobody knows", null, ["type anna", "key tab"]), ("no change", Field("Notes"), ["type anna", "key tab"]),
+        })
+        {
+            var (end, b) = await Plan(b => b.PC.After = s => { if (s == "key tab") b.PC.Later(400, () => b.PC.Focused = next); }, "type \"anna\\tabc123\"", "done");
+            Assert.True(log.SequenceEqual(b.PC.Log), name); Assert.Single(b.Questions);
+            if (name == "a password") Assert.Equal(Failed("I never type into password fields."), end);
+        }
+        // In a document a Tab is only space.
+        var (_, c) = await Plan(b => b.PC.Focused = new("textarea", "Text editor"), "type \"a\\tb\"", "done"); Assert.Equal(["type a", "key tab", "type b"], c.PC.Log);
     }
 
     [Theory, InlineData("key tab"), InlineData("key return"), InlineData("click 1 \"Continue\""), InlineData("type \"anna\\nabc123\"")]
