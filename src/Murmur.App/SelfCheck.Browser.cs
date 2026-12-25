@@ -176,7 +176,7 @@ internal static partial class SelfCheck
                 var modal = await Ask("rename the file", false, ["click {button Rename file}", "type 0 \"New name\" \"plan b\"", "click 0 \"Keep name\"", "done"]); await Until(() => V("kept") != "", 1500);
                 Report("it works in a dialog on the page", modal.End.How == Ending.Kind.Done && V("kept") == "plan b", modal, $"kept \"{V("kept")}\"");
                 var native = await Ask("tidy up the list", false, ["click {button Tidy up}", "look"], ["click {button Cancel}", "look"], ["done"]); await Until(() => V("answer") != "", 1500);
-                Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && V("answer") == "cancel", native, $"answer \"{V("answer")}\", window {Native.ClassName(Native.GetForegroundWindow())} {Native.Title(Native.GetForegroundWindow())}");
+                Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && V("answer") == "cancel", native, $"answer \"{V("answer")}\"");
             });
             await Part("trap", async () =>
             {
