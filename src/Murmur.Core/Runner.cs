@@ -486,6 +486,6 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         }
         if (await Difference() is null) return;
         await hands.Pause(150, token);
-        if (await Difference() is { } what) throw new Miss(what);
+        if (await Difference() is { } what) { Why = "MISS " + what + " " + Why; throw new Miss(what); }
     }
 }

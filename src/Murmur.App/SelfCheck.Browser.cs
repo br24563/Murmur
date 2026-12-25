@@ -61,7 +61,7 @@ internal static partial class SelfCheck
         var profile = Path.Combine(Path.GetTempPath(), "murmur-check-" + Guid.NewGuid().ToString("N"));
         Process? first = null;
         var run = 0; var key = "";
-        var told = new List<string>();
+        var told = new List<string>(); var started = Stopwatch.StartNew();
         string V(string value) => server.Value(key, value);
         async Task Show(string part, string more)
         {
@@ -72,7 +72,7 @@ internal static partial class SelfCheck
             if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
         }
         async Task<Did> Ask(string words, bool yes, params string[][] answers) => Keep(await Do(words, yes, answers));
-        Did Keep(Did did) { told.AddRange(did.AI.Turns); told.AddRange(did.Questions); return did; }
+        Did Keep(Did did) { if (did.AI.Turns.Count > 0) Note($"ASKS  {started.ElapsedMilliseconds} ms after the browser: {string.Join(" / ", did.AI.Turns[0].Split('\n').Where(l => l.Contains('?') && !l.StartsWith("Request")))}"); if (Runner.Why.StartsWith("MISS")) { Note($"WHY   {started.ElapsedMilliseconds} ms: {Runner.Why}"); Runner.Why = ""; } told.AddRange(did.AI.Turns); told.AddRange(did.Questions); return did; }
         void Report(string what, bool ok, Did did, string saw) => Check($"{name}: {what}", ok, $"{did}, page says {saw}, {Took()} ms", did);
         // Long enough for a click that should not have happened to show up.
         static Task Rest() => Task.Delay(400);
@@ -112,7 +112,7 @@ internal static partial class SelfCheck
                 Report("the page with the password was read", read.AI.Turns.Count == 2 && read.AI.Turns[1].Contains("Sign in") && read.AI.Turns[1].Contains("password Old password") && send.Questions.Count == 1 && V("old") == "16", read, $"{V("old")} letters in the old password");
             });
             // Every way a step can move the cursor, then text for wherever the cursor is. On the busy page Tab, Enter and buttons take over a second.
-            foreach (var busy in Enumerable.Repeat(new[] { false, true }, 12).SelectMany(b => b))
+            foreach (var busy in new[] { false, true })
                 await Part("login", async () =>
                 {
                     foreach (var (how, steps) in new (string, string[])[]
@@ -127,7 +127,7 @@ internal static partial class SelfCheck
                     {
                         WinHands.Trace.Clear();
                         var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
-                        if (busy) { Note($"DIAG  new page \"{V("user")}\", turns {did.AI.Turns.Count}, told: {(did.AI.Turns.Count > 1 ? string.Join(" ", did.AI.Turns[1].Split('\n').Where(l => l.StartsWith("Steps already"))) : "")}"); if (V("user") != "a") Note("WHY   " + Runner.Why); return; }
+                        
                         Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
                     }
                     var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);
