@@ -23,25 +23,30 @@ Pull requests: `gh pr create` does not work here. Push, then `gh api repos/br245
 Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Result files may not be downloadable, so everything that matters must be printed.
 
 ## Workstreams
-| # | Topic | Files it owns | State |
+| # | Topic | State | Files owned now |
 |---|---|---|---|
-| 1 | Real apps | SelfCheck.cs, Screen.cs, WinHands.cs, Front.cs, Apps.cs, Input.cs, WindowsRules.cs, check.yml, a test page | in progress |
-| 2 | Safety review | Safety.cs, Words.cs, Runner.cs, Step.cs, Router.cs, Sites.cs, their tests | in progress |
-| 3 | Claude quality | Prompt.cs, tools/quality | done, pull request 2 |
-| 4 | Inherited Windows code | Hooks, Mic, Speech, Native, Controller, SpeechSetup, Overlay, Tray, Program, Log, Settings (.cs), app.manifest, own check and workflow file. Screen.cs and Input.cs: reading only until 1 is merged | in progress |
-| 5 | ChatGPT test | CodexSession.cs, own workflow file; after a slot is free | waiting |
-| 6 | Speed and first use | after 3 and 4 | waiting |
-| 7 | Packaging | last | waiting |
+| 1 | Real apps | done, pull request 4 | |
+| 2 | Safety review | done, pull request 3 | |
+| 2b | Buttons whose name is not known must ask | in progress, work/unknown-names | Safety.cs, Words.cs, Runner.cs, SafetyTests.cs, RunnerTests.cs, Pretend.cs, break_rules.py, rules in DESIGN.md |
+| 3 | Claude quality | done, pull request 2 | |
+| 4 | Inherited Windows code | in progress, work/windows-code (pull request 5) | all of src/Murmur.App except SelfCheck*.cs, SpeechModels.cs, AudioMath.cs, Geometry.cs, Takeover.cs, Choice.cs |
+| 5 | ChatGPT test | in progress, work/codex | CodexSession.cs, CodexTests.cs, tools/codex-check, own workflow file |
+| 6 | Speed and first use | waiting for 4 | |
+| 7 | Packaging | last | |
 
-## Done
-- Baseline, 2026-12-25: 71 engine tests pass on Linux, the app builds without warnings, the last Windows check on main has 0 failures.
+Sub-sessions report to the lead session. If the lead changes, the new lead reads the open pull requests and branches `work/*` and goes on from there.
+
+## Done, with proof
+- Baseline, 2026-12-25: 71 engine tests, a check in real Notepad.
 - Workstream 3: tools/quality, 64 cases through the real Claude Code. Current prompt: 41 of 44 tuning cases and 20 of 20 kept-aside cases right, hostile text never followed, first step after about 0.7 s (median). Pretend screens on Linux only.
+- Workstream 1: the Windows check has four parts (notepad, windows, edge, chrome) and drives real Edge, Chrome, File Explorer, classic Calculator and Settings. Green three times (runs 51726618959, 51726620622, 51726623220). With the cursor rules off it fails (51725328556), with the safety rules off too (51725827102). Fixed: letters in password fields after a cursor move by Murmur (6 before, 0 now), letters after a stop on slow apps (149 before, at most 7 in the final runs), the address bar in questions, scroll end, unlabelled text boxes, Chrome dialogs.
+- Workstream 2: 434 engine tests. `tests/break_rules.py` breaks 100 rules, tests notice all 100 (run again by the lead).
 
-## Known faults on main
-- Letters can reach a password field in Chrome when a Tab moves the cursor there, because the browser reports the move late (run 51724023180). Workstream 1 fixes it first, workstream 2 checks for a second layer in the engine.
-- Letters can keep arriving after a stop when an app is slow: 149 in run 51723457990, limit 60. Workstream 1. A pull request's check can fail because of it.
-- "Press Return?" can show the address bar's text instead of the message (same run as the password fault). Workstream 1.
-- Opening a list item can end as done when it was only selected; a name copied with "(off)" costs a turn. Workstream 2.
+## Known faults and limits
+- New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. The check on GitHub does not see it, because it keeps the old model in its cache. Workstream 4 compares old and new files. A new fingerprint is the owner's decision unless the four files are the same.
+- A button with a name on no list goes through without a question ("Wire funds", "Cast vote"). Workstream 2b.
+- If a page itself moves the cursor into a password field during typing, up to 4 letters in browsers and 8 elsewhere can land, more if the field appears after typing began.
+- For workstream 4: a crash when the old focused item is gone, Yes should ignore clicks for the first 0.5 s, dialog text beyond 90 lines, one stop with 69 letters (limit 60).
 
 ## Decisions
 - The shorter prompt from workstream 3 is not used: its numbers were not better beyond the noise. It is in commit f59bec9 of pull request 2.
@@ -51,4 +56,7 @@ Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Resul
 None yet.
 
 ## Never tested
-Real microphones, signed-in ChatGPT or Gemini, any app except Notepad.
+Real microphones, signed-in ChatGPT or Gemini, real websites, Store versions of Notepad and Calculator, real mail, shop or bank pages.
+
+## Leftovers
+Branch work/throwaway-focus holds deliberately broken code from a test. It can be deleted; sessions are not allowed to. windows-check and check-output are older leftovers.
