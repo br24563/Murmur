@@ -232,12 +232,16 @@ internal static partial class SelfCheck
         var fields = string.Join("|", (await hands.Fields(CancellationToken.None)).Select(f => f.Text)).ReplaceLineEndings("⏎");
         Check("a click on Yes lets it go on", asked && went && fields.Contains("dear Anna⏎bye"), $"asked \"{text}\", then \"{app.Status}\", field \"{fields}\"");
 
+        await EscapeBeatsYes(app);
+
         app.UseForCheck(new Script(["type \"" + new string('y', 3000) + "\"", "done"]));
         app.Handle("type a lot"); await Task.Delay(1800);
         var running = app.Running;
         for (var n = 0; n < 12; n++) { mouse_event(0x1, 25, 6, 0, 0); await Task.Delay(15); }
         var stopped = await Until(() => !app.Running, 1500);
         Check("a firm mouse move stops it", running && stopped, $"running {running}, stopped {stopped}, says \"{app.Status}\"");
+
+        await WhileTheAppIsBusy(app);
 
         await Task.Delay(500);
         keybd_event(0xA3, 0, 1, 0); await Task.Delay(700);
@@ -247,5 +251,50 @@ internal static partial class SelfCheck
         Check("the talk key works", heard || said.Contains("microphone") || said.Contains("Speech is not set up"), $"listening {heard}, said \"{said}\", after letting go \"{app.Status}\"");
         app.Dispose();
         foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill();
+    }
+
+    /// <summary>
+    /// The UI thread is kept busy on purpose while a request types, as after a screen change or a slow window. The request must stand still
+    /// too, and a key of the owner in that time must be the end: not one more letter or key, also not one that was ready to go.
+    /// </summary>
+    private static async Task WhileTheAppIsBusy(Controller app)
+    {
+        const int rounds = 12; var (tried, moved, late, going) = (0, 0, 0, 0); var chance = new Random(1);
+        for (var n = 0; n < rounds; n++)
+        {
+            app.UseForCheck(new Script(["type \"" + new string('z', 3000) + "\"", "done"]));
+            Input.FirstSent = 0; app.Handle("type a lot");
+            if (!await Until(() => Input.FirstSent != 0, 8000)) { app.Stop(); await Task.Delay(300); continue; }
+            await Task.Delay(800 + chance.Next(150));   // past the time in which a key does not count yet
+            if (!app.Running) continue;
+            tried++;
+            // This blocks the UI thread, so all of it runs without it.
+            Input.FirstSent = 0; Thread.Sleep(300);
+            if (Input.FirstSent != 0) moved++;
+            keybd_event(0x7E, 0, 0, 0); keybd_event(0x7E, 0, 2, 0); Thread.Sleep(200);
+            Input.FirstSent = 0; Thread.Sleep(100);
+            await Task.Delay(700);
+            if (Input.FirstSent != 0) late++;
+            if (app.Running) { going++; app.Stop(); }
+            await Task.Delay(200);
+        }
+        Check("a request stands still while the app is busy", tried >= rounds / 2 && moved == 0, $"went on in {moved} of {tried} tries");
+        Check("a key while the app is busy stops it before the next letter", tried >= rounds / 2 && late == 0 && going == 0, $"something still went out in {late} of {tried} tries, still running in {going}");
+    }
+
+    /// <summary>While the field is still short, so that all of it can be read.</summary>
+    private static async Task EscapeBeatsYes(Controller app)
+    {
+        // Escape first, then a click on Yes, both while the app cannot hear them.
+        app.UseForCheck(new Script(["type \"to Bob\"", "key return", "type \"sent anyway\"", "done"]));
+        app.Handle("write to Bob"); var asked = await Until(() => app.YesAt is not null, 8000);
+        if (app.YesAt is { } at)
+        {
+            Thread.Sleep(50); keybd_event(0x1B, 0, 0, 0); keybd_event(0x1B, 0, 2, 0); Thread.Sleep(150);
+            SetCursorPos((int)at.X, (int)at.Y); mouse_event(0x2, 0, 0, 0, 0); mouse_event(0x4, 0, 0, 0, 0); Thread.Sleep(150);
+        }
+        await Until(() => !app.Running, 5000); await Task.Delay(300);
+        var field = string.Join("|", (await hands.Fields(CancellationToken.None)).Select(f => f.Text)).ReplaceLineEndings("⏎");
+        Check("Escape while the app is busy is No, also with a click on Yes after it", asked && !app.Running && app.Question is null && field.Contains("to Bob") && !field.Contains("sent anyway"), $"asked {asked}, then \"{app.Status}\", field ends \"{field[Math.Max(0, field.Length - 60)..]}\"");
     }
 }
