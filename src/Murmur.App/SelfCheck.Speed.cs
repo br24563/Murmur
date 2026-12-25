@@ -222,24 +222,28 @@ internal static partial class SelfCheck
         var began = Stopwatch.StartNew();
         try
         {
-            for (var n = 0; n < 44 && began.ElapsedMilliseconds < 100_000; n++)
+            for (var n = 0; n < 104 && began.ElapsedMilliseconds < 200_000; n++)
             {
-                var (way, place) = (ways[n % ways.Length], places[n % places.Length]);
+                // First plain ones, one window at a time, then with others left open.
+                var (way, place) = (n < 60 ? "closed" : ways[n % ways.Length], n < 60 ? new[] { small, big, empty, small, big }[n % 5] : places[n % places.Length]);
                 if (way == "closed" || mine.Count > 3) while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
                 var before = Native.GetForegroundWindow();
+                var there = Folders(); using var watch = new Watch();
                 // The owner's own double click does not wait for the window. He speaks once he sees it.
                 if (way == "owner") { Apps.Shell(place); await Until(() => Front.Current() is { } f && f.Hwnd != before, 3000); }
                 else await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
-                var opened = Native.GetForegroundWindow(); var title = Native.Title(opened);
+                var took = watch.Ms; var opened = Native.GetForegroundWindow(); var title = Native.Title(opened);
                 var c = Stopwatch.GetTimestamp();
                 var sight = await hands.Look(CancellationToken.None);
                 var ms = Ms(c, Stopwatch.GetTimestamp());
                 var after = Native.GetForegroundWindow(); var old = !known.Add(after); mine.Add(after);
-                var line = $"{n} {way} {Path.GetFileName(place)}: {ms:0} ms, {Rows(sight)}, window {opened:x}{(after == opened ? "" : $" then {after:x}")}{(opened == before ? " SAME AS BEFORE" : "")}{(old ? " known" : "")}, title \"{title}\" then \"{Native.Title(after)}\", address {Address(after)}";
+                var seen = watch.End();
+                var line = $"{n} {way} (open {took:0} ms) {Path.GetFileName(place)}: {ms:0} ms, {Rows(sight)}, window {opened:x}{(after == opened ? "" : $" then {after:x}")}{(opened == before ? " SAME AS BEFORE" : "")}{(old ? " known" : "")}{(there.ContainsKey(after) ? " WAS THERE" : "")}, title \"{title}\" then \"{Native.Title(after)}\", address {Address(after)}";
                 var ok = true;
                 if (place.StartsWith(home)) ok = Right(place, sight);
                 else { await Task.Delay(700); var late = await hands.Look(CancellationToken.None); ok = Rows(late) == Rows(sight); if (!ok) line += $", LATER {Rows(late)}"; }
                 all++; if (old) reused++; if (ok) times.Add(ms); else wrong++;
+                if (!ok || there.ContainsKey(after)) line += $"\n         before {before:x} of {string.Join(", ", there.Select(p => $"{p.Key:x} {p.Value}"))}\n         in front: {seen}";
                 if (!ok && place.StartsWith(home))
                 {
                     var last = "";
@@ -249,6 +253,7 @@ internal static partial class SelfCheck
                         if (text != last) line += $"; +{w.ElapsedMilliseconds} {text}"; last = text;
                     }
                 }
+                if (!ok) line += $"\n         at the end {Native.GetForegroundWindow():x} in front of {string.Join(", ", Folders().Select(p => $"{p.Key:x} {p.Value}"))}";
                 lines.Add((ok ? "      " : "      WRONG ") + line);
             }
             Check("File Explorer: the first look shows the folder that was opened", wrong == 0 && all > 0, $"{wrong} of {all} wrong, {reused} in a window handle seen before, {Spread(times)} ms, {began.ElapsedMilliseconds / 1000} s in all");
@@ -259,6 +264,24 @@ internal static partial class SelfCheck
             while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
             try { Directory.Delete(home, true); } catch (IOException e) { Note("the many folders stayed: " + e.Message); }
         }
+    }
+
+    /// <summary>Every visible File Explorer window with its title, the top one first.</summary>
+    private static Dictionary<nint, string> Folders()
+    {
+        var all = new Dictionary<nint, string>();
+        Native.EnumWindows((h, _) => { if (Native.ClassName(h) == "CabinetWClass" && Native.IsWindowVisible(h)) all[h] = Native.Title(h).Replace(" - File Explorer", "") + (Native.Cloaked(h) ? " cloaked" : ""); return true; }, 0);
+        return all;
+    }
+
+    /// <summary>Writes down each change of the window in front.</summary>
+    private sealed class Watch : IDisposable
+    {
+        private readonly Stopwatch clock = Stopwatch.StartNew(); private readonly List<string> seen = []; private volatile bool over; private readonly Thread thread;
+        public double Ms => clock.Elapsed.TotalMilliseconds;
+        public Watch() { thread = new(() => { var last = ""; while (!over) { var h = Native.GetForegroundWindow(); var now = $"{h:x} {Native.ClassName(h)} {Native.Title(h)}"; if (now != last) seen.Add($"{clock.ElapsedMilliseconds} {now}"); last = now; Thread.Sleep(5); } }) { IsBackground = true }; thread.Start(); }
+        public string End() { over = true; thread.Join(); return string.Join("; ", seen); }
+        public void Dispose() => over = true;
     }
 
     /// <summary>What File Explorer itself says is open in this window, one for each tab.</summary>
@@ -290,9 +313,23 @@ internal static partial class SelfCheck
         foreach (var p in Process.GetProcessesByName("SystemSettings")) using (p) p.Kill();
         if (BrowserPath("msedge.exe") is null || Environment.GetEnvironmentVariable("MURMUR_CHECK_PAGE") is not { Length: > 0 } file) return;
         using var server = new PageServer(file);
-        foreach (var show in new[] { "form", "far", "form", "far", "form", "far" })
-            await Compare("web page " + show, () => hands.OpenPage(new Uri($"http://localhost:{server.Port}/?show={show}&run=9"), CancellationToken.None));
-        if (Front.Current() is { } b && b.Exe.Contains("edge", StringComparison.OrdinalIgnoreCase)) foreach (var p in Process.GetProcessesByName("msedge")) using (p) try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        var profile = Path.Combine(Path.GetTempPath(), "murmur-pages-" + Guid.NewGuid().ToString("N"));
+        using var edge = Process.Start(new ProcessStartInfo(BrowserPath("msedge.exe")!, $"--user-data-dir=\"{profile}\" --no-first-run --no-default-browser-check --start-maximized http://localhost:{server.Port}/?show=notice&run=9") { UseShellExecute = false })!;
+        await Task.Delay(5000); await hands.Look(CancellationToken.None);
+        foreach (var show in new[] { "form", "far", "login", "form", "far", "login" })
+            await Compare("web page " + show, async () =>
+            {
+                // As WinHands.OpenPage, but in this profile: the real one starts with questions.
+                var (was, title) = (Native.GetForegroundWindow(), Native.Title(Native.GetForegroundWindow())); var c = Stopwatch.StartNew(); var (window, text, since) = (was, title, 0L);
+                using (Process.Start(new ProcessStartInfo(BrowserPath("msedge.exe")!, $"--user-data-dir=\"{profile}\" http://localhost:{server.Port}/?show={show}&run=9") { UseShellExecute = false }))
+                    while (c.ElapsedMilliseconds < 3000)
+                    {
+                        await Task.Delay(50); var now = Native.GetForegroundWindow(); var called = Native.Title(now);
+                        if (now != window || called != text) { (window, text, since) = (now, called, c.ElapsedMilliseconds); continue; }
+                        if (now != 0 && (now != was || called != title) && c.ElapsedMilliseconds >= 500 && c.ElapsedMilliseconds - since >= 250) return;
+                    }
+            });
+        try { edge.Kill(true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
         await Task.Delay(500);
     }
 
