@@ -80,7 +80,7 @@ internal static class FirstUseCheck
             SpeechSetup.Pretend(new(SpeechStage.Downloading, 0.4, 193_000_000, 482_000_000)); var half = await Says("download runs");
             check("a running download shows how far it is and can be stopped", half.Contains("193 of 482 MB") && half.Contains("Cancel") && !half.Contains("Set up speech"), "");
             await Hold(); Bar("talk key while speech is being set up", "still"); await Quiet();
-            foreach (var stage in new[] { SpeechStage.Checking, SpeechStage.Unpacking, SpeechStage.Loading }) { SpeechSetup.Pretend(new(stage, 0.5)); await Says(stage.ToString().ToLowerInvariant()); }
+            foreach (var stage in new[] { SpeechStage.Unpacking, SpeechStage.Loading }) { SpeechSetup.Pretend(new(stage, 0.5)); await Says(stage.ToString().ToLowerInvariant()); }
             foreach (var why in new[] { SpeechSetup.StoppedText, SpeechSetup.RuntimeMessage, SpeechModels.Replaced, SpeechInstall.Why(new IOException("full", unchecked((int)0x80070070))), SpeechInstall.Why(new System.Net.Http.HttpRequestException()) })
             {
                 SpeechSetup.Pretend(null, why); await Task.Delay(200);
@@ -97,8 +97,8 @@ internal static class FirstUseCheck
 
             // Files that only look installed, so the microphone is what is missing next.
             Directory.CreateDirectory(Path.GetDirectoryName(SpeechSetup.PathOf(SpeechModels.Parakeet, "x"))!);
-            foreach (var f in SpeechModels.Parakeet.Files) File.WriteAllBytes(SpeechSetup.PathOf(SpeechModels.Parakeet, f), new byte[1000]);
-            File.WriteAllText(SpeechSetup.PathOf(SpeechModels.Parakeet, SpeechModels.Marker), SpeechModels.Parakeet.Sha256);
+            foreach (var f in SpeechModels.Parakeet.Earlier[0].Files) File.WriteAllBytes(SpeechSetup.PathOf(SpeechModels.Parakeet, f), new byte[1000]);
+            File.WriteAllText(SpeechSetup.PathOf(SpeechModels.Parakeet, SpeechModels.Marker), SpeechModels.Parakeet.Earlier[0].Mark);
             SpeechSetup.Pretend(null);
             var ready = await Says("speech ready"); check("settings say how to begin", ready.Contains("Hold right Ctrl, speak, and let go."), "");
             if (app.Microphones().Count > 0) note("NOT TESTED  no microphone: this PC has one");
