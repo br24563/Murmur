@@ -314,7 +314,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
 
     // ---- for the self-check ----
     internal void UseForCheck(IBrain ai) { runner = new Runner(Hands, ai, ai); problem = null; }
-    internal PointD? YesAt => Question is null ? null : bar?.YesAt;
+    internal PointD? YesAt => Question is null || bar is not { Answerable: true } ? null : bar.YesAt;
 
     public void RemoveTray() { tray?.Dispose(); tray = null; }
 

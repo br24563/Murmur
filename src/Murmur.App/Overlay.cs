@@ -107,6 +107,13 @@ internal sealed class Overlay : Window
     private (RECT Work, uint Dpi)? locked;
     private (RECT Work, uint Dpi)? last;
     private BarView? shown;
+    /// <summary>A question that just appeared may lie under a click meant for something else, so Yes does not count at first. No always does.</summary>
+    private const int YesAfterMs = 500;
+    private long askedAt;
+    private bool early;
+    private bool TooSoon => Environment.TickCount64 - askedAt < YesAfterMs;
+    /// <summary>A question is up and Yes counts.</summary>
+    internal bool Answerable => clickable && !TooSoon;
 
     public event Action<bool>? Answered;
     private readonly Button yes, no;
@@ -125,7 +132,9 @@ internal sealed class Overlay : Window
         Button Make(string label, bool yes)
         {
             var b = new Button { Content = label, Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(6, 0, 0, 0), Focusable = false };
-            b.Click += (_, _) => Answered?.Invoke(yes);
+            // A press that began too soon does not count either, however late it is let go.
+            if (yes) b.PreviewMouseLeftButtonDown += (_, _) => early = TooSoon;
+            b.Click += (_, _) => { if (yes && (early || TooSoon)) { early = false; return; } Answered?.Invoke(yes); };
             return b;
         }
         yes = Make("Yes", true);
@@ -222,6 +231,7 @@ internal sealed class Overlay : Window
     /// <param name="at">Only the check gives a place.</param>
     public void Show(BarView e, (RECT Work, uint Dpi)? at = null)
     {
+        if (e.Asking && !e.Listening && (!clickable || shown?.Text != e.Text)) { askedAt = Environment.TickCount64; early = false; }
         shown = e;
         if (text.Text != e.Text) { text.Text = e.Text; scroll.ScrollToTop(); }
         dot.Fill = e.Listening ? Brushes.IndianRed : e.Bad ? Look.Warn : e.Running ? Look.Accent : Look.Good;
@@ -243,6 +253,7 @@ internal sealed class Overlay : Window
     public void Away(bool running)
     {
         Hide();
+        Restyle(false);
         if (!running) locked = null;
     }
 }

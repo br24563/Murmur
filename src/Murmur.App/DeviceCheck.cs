@@ -54,9 +54,11 @@ internal static class DeviceCheck
             return Task.CompletedTask;
         });
         await Part("talk key", () => TalkKey(Check));
-        await Part("mouse", () => Mouse(Check));
+        await Part("mouse", () => Mouse(Check, Note));
         await Part("microphone", () => Microphone(Check));
         await Part("the bar", () => Bar(Check, Note));
+        await Part("the Yes button", () => Yes(Check, Note));
+        await Part("a control that is gone", () => Gone(Check));
         await Part("speech files", () => SpeechFiles(Check));
         await Part("two copies", () => TwoCopies(Check));
         foreach (var k in new ushort[] { 0x7C, 0xA3, 0xA5, 0xA2 }) Key(k, true);
@@ -108,7 +110,7 @@ internal static class DeviceCheck
         check("both hooks work", hooks.Problem is null, hooks.Problem ?? "yes");
     }
 
-    private static async Task Mouse(Action<string, bool, string> check)
+    private static async Task Mouse(Action<string, bool, string> check, Action<string> note)
     {
         var pressed = new List<string>();
         var window = new Window { Width = 300, Height = 200, Left = 100, Top = 100, Topmost = true, Background = System.Windows.Media.Brushes.White, Title = "Mouse" };
@@ -129,7 +131,8 @@ internal static class DeviceCheck
             Input.Click(at); await Task.Delay(300);
             var was = SwapMouseButton(true); await Task.Delay(100);
             Input.Click(at); await Task.Delay(300);
-            check("a click is a click, also with swapped mouse buttons", !was && string.Join(" ", pressed) == "Left Left", string.Join(" ", pressed) + (covers.Count > 0 ? "covered by " + string.Join(", ", covers) : ""));
+            if (covers.Count > 0) note("NOT TESTED  a click with swapped mouse buttons: covered by " + string.Join(", ", covers));
+            else check("a click is a click, also with swapped mouse buttons", !was && string.Join(" ", pressed) == "Left Left", string.Join(" ", pressed));
         }
         finally { SwapMouseButton(false); }
 
@@ -221,6 +224,40 @@ internal static class DeviceCheck
         quit.Set(); await Task.Delay(300);
         var third = await Another();
         check("one started right after Quit runs", third.Runs, $"runs {third.Runs} after {third.Ms} ms");
+    }
+
+    private static async Task Yes(Action<string, bool, string> check, Action<string> note)
+    {
+        var answers = new List<bool>(); var bar = new Overlay(); bar.Answered += answers.Add;
+        bar.Show(new("Press Return?", Asking: true)); await Task.Delay(100);
+        Point Middle(Rect r) => ((System.Windows.Media.Visual)bar.Content).PointToScreen(new Point(r.X + r.Width / 2, r.Y + r.Height / 2));
+        var (yes, no) = (Middle(bar.Parts.Yes), Middle(bar.Parts.No));
+        if (Pid(GetAncestor(WindowFromPoint(new POINT { X = (int)yes.X, Y = (int)yes.Y }), GA_ROOT)) != Environment.ProcessId) { note("NOT TESTED  the Yes button: something covers the bar"); bar.Close(); return; }
+        async Task<string> After(int ms, Point at, int count = 1)
+        {
+            bar.Away(false); await Task.Delay(100); answers.Clear(); bar.Show(new("Press Return?", Asking: true));
+            await Task.Delay(ms); Input.Click(new PointD(at.X, at.Y), count); await Task.Delay(700);
+            return string.Join(" ", answers);
+        }
+        var (soon, twice, later, stop) = (await After(100, yes), await After(100, yes, 2), await After(650, yes), await After(60, no));
+        check("Yes counts only after half a second, No at once", soon == "" && twice == "" && later == "True" && stop == "False", $"Yes at once: \"{soon}\", twice: \"{twice}\", later: \"{later}\", No at once: \"{stop}\"");
+        bar.Close();
+    }
+
+    /// <summary>What was in focus can be gone when it is compared, as in File Explorer after Return opens a folder.</summary>
+    private static async Task Gone(Action<string, bool, string> check)
+    {
+        using var automation = new FlaUI.UIA3.UIA3Automation();
+        // Another program's control, so it is really gone when the program ends.
+        using var other = Process.Start(new ProcessStartInfo("notepad.exe"))!;
+        await Until(() => Front.Current()?.Exe.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) == true, 8000);
+        if (Front.Current() is not { } f || !f.Exe.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase)) { check("a control that is gone", false, "Notepad did not come to the front"); return; }
+        var (old, live, equal) = await Task.Run(() => { var a = automation.FromHandle(f.Hwnd); return (a.FindFirstChild(), automation.GetDesktop(), Screen.Same(a, automation.FromHandle(f.Hwnd))); });
+        using (var p = Process.GetProcessById(f.Pid)) { p.Kill(); await p.WaitForExitAsync(); }
+        await Task.Delay(300);
+        var raw = await Task.Run(() => { try { return live.Equals(old).ToString(); } catch (Exception e) { return $"{e.GetType().Name} {e.HResult:x}"; } });
+        var same = await Task.Run(() => Screen.Same(live, old));
+        check("comparing with a control that is gone does not fail", equal == true && same != true, $"a live one with itself {equal}, with a gone one {(same is null ? "cannot tell" : same.ToString())}, Windows itself: {raw}");
     }
 
     private static async Task SpeechFiles(Action<string, bool, string> check)
