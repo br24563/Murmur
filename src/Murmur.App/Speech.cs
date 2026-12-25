@@ -13,7 +13,7 @@ internal sealed class Speech : IDisposable
     private volatile bool disposed;
 
     /// <summary>How many processors read the words.</summary>
-    internal int Threads { get; init; } = AudioMath.Threads(Environment.ProcessorCount);
+    internal int Threads { get; init; } = Desktop.SpeechThreads(Environment.ProcessorCount, Native.Cores);
     public bool Recording => mic.Taking;
     public string? DeviceId { get => mic.DeviceId; set => mic.DeviceId = value; }
     /// <summary>Recording cannot go on, and why. On a worker thread.</summary>
@@ -36,7 +36,7 @@ internal sealed class Speech : IDisposable
     public async Task<(float[] Audio, string? Why)?> Finish()
     {
         if (await mic.End() is not { } got || got.Held.TotalSeconds < 0.3) return null;
-        return got.Loudest < 0.01 ? ([], "I did not hear anything. Check the microphone in Windows Settings, Privacy, Microphone.") : (got.Audio, null);
+        return got.Loudest < 0.01 ? ([], "I did not hear anything. Check that the microphone is on and picked in Murmur's settings, and that Windows lets desktop apps use it.") : (got.Audio, null);
     }
 
     /// <summary>The words, on a worker thread. The model stays loaded between requests.</summary>

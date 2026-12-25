@@ -146,7 +146,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
         return list;
     }
 
-    public const string ShimOnlyText = "Only the npm claude.cmd was found, without a native claude.exe. Murmur needs the native Claude Code for Windows (claude.exe): in PowerShell run irm https://claude.ai/install.ps1 | iex, sign in, then try again.";
+    public const string ShimOnlyText = "Murmur needs Claude Code from its own Windows installer, not the one from npm. Settings shows the command.";
 
     /// <summary>
     /// The first claude.exe that exists, or null. An npm install counts when its package holds a native claude.exe.
@@ -371,12 +371,12 @@ public sealed class ClaudeSession : IBrain, IDisposable
     private (Process, StreamWriter, Tail) Launch()
     {
         var path = executableOverride ?? Executable()
-            ?? throw new BrainError("Claude Code is not installed. Install it and sign in, or choose another AI in Settings.");
+            ?? throw new BrainError("Claude Code is not installed. Settings shows how to get it, or choose another AI there.");
         Directory.CreateDirectory(folder);
         // The prompt goes in a file: a long command line is fragile on Windows, and the file keeps quotes and line breaks exact.
         var promptFile = PromptFile(folder, Environment.ProcessId, system);
         try { WritePrompt(promptFile, system); }
-        catch (Exception e) { throw new BrainError("Murmur could not write its instructions file: " + e.GetType().Name); }
+        catch (Exception e) { throw new BrainError($"Murmur could not write a file it needs ({e.GetType().Name}). Check that the disk is not full and try again."); }
         var info = new ProcessStartInfo(path)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
@@ -498,6 +498,18 @@ public sealed class ClaudeSession : IBrain, IDisposable
     private static JsonObject? Event(string raw) { try { return JsonNode.Parse(raw) as JsonObject; } catch (JsonException) { return null; } }
     private static bool Failed(JsonObject result) => result["is_error"] is JsonValue v && v.TryGetValue<bool>(out var bad) && bad;
 
+    /// <summary>What to tell the owner when Claude Code gives a reason. Its own advice, such as /login, is for its own window.</summary>
+    internal static string Plain(string why)
+    {
+        bool Says(params string[] any) => any.Any(a => why.Contains(a, StringComparison.OrdinalIgnoreCase));
+        if (Says("/login", "not logged in", "authenticat", "invalid api key")) return SignedOutText;
+        if (Says("unknown option")) return "Your Claude Code does not fit this Murmur. In PowerShell run  claude update  and try again.";
+        if (Says("unable to connect", "connection error", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT")) return "Claude cannot be reached. Check the internet connection and try again.";
+        return "Claude: " + Core.Text.Prefix(why, 160);
+    }
+
+    private const string SignedOutText = "Claude is not signed in. In PowerShell run  claude auth login  and try again.";
+
     private void Read(string raw)
     {
         if (Event(raw) is not { } ev) return;
@@ -527,7 +539,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
                 if (Failed(ev))
                 {
                     var why = (string?)ev["result"] ?? "request failed";
-                    reply?.Finish(new BrainError("Claude: " + Core.Text.Prefix(why, 160)));
+                    reply?.Finish(new BrainError(Plain(why)));
                 }
                 else
                 {
@@ -564,19 +576,13 @@ public sealed class Tail
 
     public IReadOnlyList<string> Lines { get { lock (gate) return lines.ToList(); } }
 
-    /// <summary>
-    /// What the owner sees when the process ended: the exit code and the last error lines, short. Without any error
-    /// text a signed-out login is the usual reason.
-    /// </summary>
+    /// <summary>What the owner sees when the process ended. Without any error text a signed-out login is the usual reason.</summary>
     public string Format(int? exitCode)
     {
         var last = Lines.Skip(Math.Max(0, Lines.Count - 2)).ToList();
-        var code = exitCode is { } c ? $" (exit code {c})" : "";
-        if (last.Count == 0) return $"Claude stopped{code}. Open Claude Code and check you are signed in.";
-        var why = Text.Prefix(string.Join(" | ", last), 220);
-        var login = last.Any(l => l.Contains("login", StringComparison.OrdinalIgnoreCase) || l.Contains("log in", StringComparison.OrdinalIgnoreCase)
-                                  || l.Contains("sign in", StringComparison.OrdinalIgnoreCase) || l.Contains("signed in", StringComparison.OrdinalIgnoreCase)
-                                  || l.Contains("auth", StringComparison.OrdinalIgnoreCase) || l.Contains("api key", StringComparison.OrdinalIgnoreCase));
-        return $"Claude stopped{code}: {why}" + (login ? " Check you are signed in." : "");
+        if (last.Count == 0) return "Claude stopped. If it happens again, run  claude auth login  in PowerShell to sign in.";
+        var said = string.Join(" | ", last);
+        var plain = ClaudeSession.Plain(said);
+        return plain.StartsWith("Claude: ", StringComparison.Ordinal) ? $"Claude stopped{(exitCode is { } c ? $" (exit code {c})" : "")}: {Text.Prefix(said, 110)} Try again." : plain;
     }
 }

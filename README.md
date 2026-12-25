@@ -13,7 +13,7 @@ Needs Windows 10 (2004) or 11.
 
 | AI | What you need |
 |---|---|
-| Claude | [Claude Code](https://code.claude.com), signed in with your plan: `claude auth login` |
+| Claude | [Claude Code](https://code.claude.com/docs/en/setup), signed in with your plan: `claude auth login` |
 | ChatGPT | Codex 0.179 or 0.180, signed in with ChatGPT: `codex login` |
 | Gemini | A [Google API key](https://aistudio.google.com/apikey). Google bills you; a Gemini subscription does not count |
 

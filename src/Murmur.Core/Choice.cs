@@ -18,9 +18,9 @@ public static class Choices
     public static string? Help(this Choice c, Setup s) => (c, s) switch
     {
         (_, Setup.Ready) => null,
-        (Choice.Claude, Setup.Missing) => "Install it: in PowerShell run  irm https://claude.ai/install.ps1 | iex  and then  claude auth login",
+        (Choice.Claude, Setup.Missing) => "Install it: in PowerShell run  irm https://claude.ai/install.ps1 | iex  and then, in a new PowerShell window,  claude auth login",
         (Choice.Claude, _) => "In PowerShell run  claude auth login",
-        (Choice.ChatGPT, Setup.Missing) => "Install Codex from OpenAI, then in PowerShell run  codex login",
+        (Choice.ChatGPT, Setup.Missing) => "Install Codex 0.179 or 0.180 from OpenAI, then in PowerShell run  codex login  and sign in with ChatGPT",
         (Choice.ChatGPT, _) => "In PowerShell run  codex login  and sign in with ChatGPT, not an API key",
         _ => "Add your Google API key below",
     };
@@ -31,7 +31,7 @@ public static class Choices
         Choice.Claude => (new ClaudeSession(ClaudeSession.QuickModel, true, folder, apps), new ClaudeSession(ClaudeSession.StrongModel, false, folder, apps)),
         // Codex picks the model for the plan.
         Choice.ChatGPT => (new CodexSession("medium", folder, apps), new CodexSession("high", folder, apps)),
-        _ when string.IsNullOrEmpty(key) => throw new BrainError("Add your Gemini API key in Settings first."),
+        _ when string.IsNullOrEmpty(key) => throw new BrainError("Add your Google API key in Settings, or choose another AI there."),
         _ => (new GeminiSession(GeminiSession.QuickModel, key, apps), new GeminiSession(GeminiSession.StrongModel, key, apps)),
     };
 

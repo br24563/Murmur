@@ -86,16 +86,16 @@ public static class Desktop
     public static TalkKey Talk(string? id) => TalkKeys.FirstOrDefault(k => k.Id == id) ?? TalkKeys[0];
 
     /// <summary>
-    /// True when a key-down for the talk key while it is held is a new press: the key-up was lost (a missed hook call, a
-    /// remote session). Auto-repeat sends downs about every 30 to 500 ms, so a gap over a second means a fresh press.
-    /// </summary>
-    public static bool FreshPress(bool holding, long lastDownMs, long nowMs) => !holding || nowMs - lastDownMs > 1000;
-
-    /// <summary>
     /// The owner held the talk key alone long enough to mean talk, not a shortcut such as right Ctrl+C.
     /// Before this the microphone already records, so no word is lost, but nothing shows.
     /// </summary>
     public const int TalkShowMs = 250;
+
+    /// <summary>
+    /// How many threads read the words. Two threads that share one core get in each other's way, so never more than there are cores.
+    /// Measured on a PC with 2 cores and 4 processors: 2 threads take 13 to 17% less time than 3.
+    /// </summary>
+    public static int SpeechThreads(int processors, int? cores) => Math.Max(2, Math.Min(AudioMath.Threads(processors), cores ?? int.MaxValue));
 
     // ---- Typing pace -----------------------------------------------------------------------------------------------
 

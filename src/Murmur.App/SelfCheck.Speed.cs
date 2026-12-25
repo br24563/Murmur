@@ -99,15 +99,17 @@ internal static partial class SelfCheck
         Note($"      recording tail, from its constants: {Mic.ShortestTailMs} to {Mic.TailMs} ms, then the last buffer. There is no microphone here");
         if (Environment.GetEnvironmentVariable("MURMUR_CHECK_SPEECH") is { Length: > 0 } wav && SpeechSetup.Ready)
         {
-            foreach (var threads in new[] { 1, 2, 3, 4 })
+            // The number of threads used before and now, twice each in turn, so that a slower moment of the PC hits both.
+            var (all, now) = (AudioMath.Threads(Environment.ProcessorCount), Desktop.SpeechThreads(Environment.ProcessorCount, Native.Cores));
+            Note($"      {Environment.ProcessorCount} processors, {Native.Cores} cores: {all} threads before, {now} now");
+            foreach (var threads in new[] { all, now, all, now })
             {
                 using var speech = new Speech { Threads = threads };
-                var folder = Path.GetDirectoryName(wav)!;
-                foreach (var file in Directory.GetFiles(folder, "said*.wav").Order())
+                foreach (var file in Directory.GetFiles(Path.GetDirectoryName(wav)!, "said*.wav").Order())
                 {
                     var audio = Audio(file); var times = new List<double>(); var words = "";
-                    for (var n = 0; n < 7; n++) { var c = Stopwatch.GetTimestamp(); words = await speech.Transcribe(audio, CancellationToken.None); if (n > 0) times.Add(Ms(c, Stopwatch.GetTimestamp())); }
-                    Note($"      reading {audio.Length / 16000.0:0.0} s of speech with {threads} threads: {Spread(times)} ms, \"{words}\"");
+                    for (var n = 0; n < 11; n++) { var c = Stopwatch.GetTimestamp(); words = await speech.Transcribe(audio, CancellationToken.None); if (n > 0) times.Add(Ms(c, Stopwatch.GetTimestamp())); }
+                    Note($"      reading {audio.Length / 16000.0:0.0} s of speech with {threads} threads: {Spread(times)} ms, \"{Native.Prefix(words, 40)}\"");
                 }
             }
         }

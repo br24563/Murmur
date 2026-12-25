@@ -15,7 +15,7 @@ namespace Murmur.App;
 internal static class SpeechSetup
 {
     public const string RuntimeText =
-        "Speech could not start because a Windows library is missing. Install the Microsoft Visual C++ Redistributable from https://aka.ms/vs/17/release/vc_redist.{0}.exe, then restart Murmur.";
+        "Speech could not start because a Windows library is missing. Install it from https://aka.ms/vc14/vc_redist.{0}.exe (Microsoft Visual C++ Redistributable), then quit Murmur and open it again.";
 
     /// <summary>Raised on a worker thread whenever status changes. UI code must move to its own thread.</summary>
     public static event Action? Changed;
@@ -41,8 +41,13 @@ internal static class SpeechSetup
 
     /// <summary>Speech can be turned into text now.</summary>
     public static bool Ready { get { lock (gate) if (broken) return false; return Files.Installed; } }
-    public static SpeechProgress? Installing { get { lock (gate) return running is { IsCompleted: false } ? progressNow : null; } }
+    public static SpeechProgress? Installing { get { lock (gate) return pretend ?? (running is { IsCompleted: false } ? progressNow ?? new(SpeechStage.Downloading, 0) : null); } }
     public static string? Error { get { lock (gate) return error; } }
+
+    /// <summary>Only the check calls this, to see the settings window at every stage.</summary>
+    internal static void Pretend(SpeechProgress? stage, string? why = null) { lock (gate) { pretend = stage; error = why; } Raise(); }
+    private static SpeechProgress? pretend;
+    internal const string StoppedText = "Stopped. Press Set up speech to go on where it was.";
 
     /// <summary>The model would not load. It counts as missing until it is installed again.</summary>
     /// <param name="files">The model's own files are to blame, so a new download can help.</param>
@@ -64,7 +69,7 @@ internal static class SpeechSetup
             if (running is { IsCompleted: false }) return running;
             cancel?.Dispose();
             cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-            error = null;
+            error = null; progressNow = null;
             var ct = cancel.Token;
             return running = Task.Run(() => Install(ct), ct);
         }
@@ -118,7 +123,7 @@ internal static class SpeechSetup
         }
         catch (OperationCanceledException)
         {
-            lock (gate) progressNow = null;
+            lock (gate) { progressNow = null; error = StoppedText; }
             Raise();
             throw;
         }
