@@ -139,6 +139,7 @@ internal sealed class Apps
     /// </summary>
     public async Task Open(AppEntry e, CancellationToken token)
     {
+        if (e.Kind == "folder") { await OpenFolder(e.Target, token); return; }
         if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return;
         var before = Native.GetForegroundWindow();
         int? pid = null;
@@ -168,6 +169,72 @@ internal sealed class Apps
             await Task.Delay(20, token);
         }
     }
+
+    /// <summary>
+    /// Opens a folder and returns once a window that shows it is in front (or after three seconds). File Explorer does not open a folder twice: it only
+    /// lets the button of the window that has it blink when that is behind another one, so that window is brought up here.
+    /// </summary>
+    private static async Task OpenFolder(string target, CancellationToken token)
+    {
+        var there = Folders();
+        Shell(target);
+        var clock = Stopwatch.StartNew();
+        long raised = 0, since = 0;
+        nint window = 0;
+        while (clock.ElapsedMilliseconds < 3000)
+        {
+            token.ThrowIfCancellationRequested();
+            var shown = await Showing(target, token);
+            var now = Front.Current();
+            if (now?.Hwnd != window) { window = now?.Hwnd ?? 0; since = clock.ElapsedMilliseconds; }
+            if (now is not null && Launch.FolderArrived(Loading.IsFolder(now.Exe, Native.ClassName(now.Hwnd)), shown?.Contains(now.Hwnd), there.Contains(now.Hwnd), clock.ElapsedMilliseconds - since)) return;
+            // A new window comes up by itself, one that was open does not.
+            if (shown is [var w, ..] && (clock.ElapsedMilliseconds - raised >= 200 || (raised == 0 && there.Contains(w)))) { raised = clock.ElapsedMilliseconds; Native.Raise(w); }
+            await Task.Delay(20, token);
+        }
+    }
+
+    /// <summary>The File Explorer windows that are open.</summary>
+    private static HashSet<nint> Folders()
+    {
+        var all = new HashSet<nint>();
+        Native.EnumWindows((h, _) => { if (Native.ClassName(h) == "CabinetWClass" && Native.IsWindowVisible(h)) all.Add(h); return true; }, 0);
+        return all;
+    }
+
+    /// <summary>The windows that show this folder, asked from File Explorer itself, so it works in every language. Null when it does not answer in time.</summary>
+    private static async Task<List<nint>?> Showing(string target, CancellationToken token)
+    {
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+                if (Ask(shell, "NameSpace", target) is not { } folder || PathOf(folder) is not { } path) return null;
+                var all = new List<(nint Window, string Name, bool Hit)>();
+                var windows = Ask(shell, "Windows")!;
+                for (var n = 0; n < Convert.ToInt32(Ask(windows, "Count")); n++)
+                    // A window that is just opening or closing does not answer.
+                    try
+                    {
+                        if (Ask(windows, "Item", n) is { } w && Ask(w, "Document") is { } view && Ask(view, "Folder") is { } shows)
+                            all.Add(((nint)Convert.ToInt64(Ask(w, "HWND")), Ask(w, "LocationName") as string ?? "", path.Equals(PathOf(shows), StringComparison.OrdinalIgnoreCase)));
+                    }
+                    catch (Exception e) when (Unanswered(e)) { }
+                // Each tab is on this list with the same window. The title names the one that shows.
+                return all.Where(w => w.Hit && (all.Count(o => o.Window == w.Window) == 1 || Native.Title(w.Window).Contains(w.Name, StringComparison.OrdinalIgnoreCase))).Select(w => w.Window).ToList();
+            }, token).WaitAsync(TimeSpan.FromSeconds(1), token);
+        }
+        catch (Exception e) when (e is TimeoutException || Unanswered(e)) { Native.Log("folder windows", e); return null; }
+    }
+
+    private static string? PathOf(object folder) => Ask(folder, "Self") is { } self ? Ask(self, "Path") as string : null;
+
+    /// <summary>A property or method of a COM object by name. The dynamic keyword does the same, but takes more than a second the first time and fails when two threads begin at once.</summary>
+    private static object? Ask(object of, string what, params object[] with) =>
+        of.GetType().InvokeMember(what, System.Reflection.BindingFlags.GetProperty | System.Reflection.BindingFlags.InvokeMethod, null, of, with);
+
+    private static bool Unanswered(Exception e) => e is COMException or System.Reflection.TargetInvocationException or MissingMemberException or InvalidCastException or NotSupportedException;
 
     /// <summary>The main window of a running copy of this program.</summary>
     private static nint? Running(string? exe)
