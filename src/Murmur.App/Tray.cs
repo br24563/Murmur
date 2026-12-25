@@ -20,7 +20,9 @@ internal sealed class Tray : IDisposable
 
     private static void Fill(Forms.ContextMenuStrip menu, Controller app)
     {
+        var old = menu.Items.Cast<Forms.ToolStripItem>().ToList();
         menu.Items.Clear();
+        foreach (var item in old) item.Dispose();
         menu.Items.Add(new Forms.ToolStripMenuItem($"Hold {Desktop.Talk(app.Settings.TalkKey).Name} and speak") { Enabled = false });
         menu.Items.Add(new Forms.ToolStripMenuItem("Any key, click or mouse move stops it") { Enabled = false });
         menu.Items.Add(new Forms.ToolStripSeparator());

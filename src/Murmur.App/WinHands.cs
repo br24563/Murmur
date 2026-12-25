@@ -140,7 +140,7 @@ internal sealed class WinHands : IHands, IDisposable
             var now = await Off(() => screen.Focus(front), token);
             // The owner's own click or key also ends the doubt.
             if (doubt is not { } d || d.Touches != Input.Touches) { doubt = null; return now; }
-            if (now is { } n && (d.To is not null ? n.Element.Equals(d.To) : d.From is not null && !n.Element.Equals(d.From))) { doubt = null; return now; }
+            if (now is { } n && (d.To ?? d.From) is { } known && Arrival.Seen(d.To is not null, await Off(() => Screen.Same(n.Element, known), token))) { doubt = null; return now; }
             if (clock.ElapsedMilliseconds >= ms)
             {
                 if (await Off(() => screen.HasPassword(front), token)) return null;
@@ -191,7 +191,7 @@ internal sealed class WinHands : IHands, IDisposable
         switch (hit)
         {
             case Screen.Hit.Clear:
-                Input.Click(point);
+                Input.Click(point, token: token);
                 if (item.Target.IsField || item.Target.Role == "password")
                 {
                     doubt = new(null, item.Element, Input.Touches);

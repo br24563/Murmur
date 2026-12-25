@@ -380,6 +380,13 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("password search", e); return true; }
     }
 
+    /// <summary>Both are the same control. Null when Windows cannot tell: it fails for a control that is gone, such as a file in a folder that was left.</summary>
+    public static bool? Same(AutomationElement a, AutomationElement b)
+    {
+        try { return a.Equals(b); }
+        catch (Exception e) { Native.Log("same control", e); return null; }
+    }
+
     /// <summary>The same control read again, so a stale or renamed control never gets a click.</summary>
     public Target? Current(AutomationElement el)
     {
@@ -590,8 +597,20 @@ internal sealed class Screen : IDisposable
         }
     }
 
+    /// <summary>The visible dialogs inside a window, the last one opened at the end: a page's own, or a window in the window.</summary>
+    private AutomationElement[] Dialogs(AutomationElement root)
+    {
+        var e = automation.PropertyLibrary.Element;
+        try
+        {
+            return root.FindAllDescendants(new AndCondition(new PropertyCondition(e.IsOffscreen, false), new OrCondition(
+                new PropertyCondition(e.AriaRole, "dialog"), new PropertyCondition(e.AriaRole, "alertdialog"), new PropertyCondition(e.ControlType, ControlType.Window)))).TakeLast(4).ToArray();
+        }
+        catch (Exception x) { Failed("dialogs", x); return []; }
+    }
+
     /// <summary>
-    /// What the window says, in reading order, for a request that needs an answer. Never what is inside text fields.
+    /// What the window says, an open dialog first, then in reading order, for a request that needs an answer. Never what is inside text fields.
     /// Documents with no parts of their own (Notepad, Word) give their visible text through the Text pattern.
     /// </summary>
     public List<string> Words(Front front)
@@ -608,6 +627,8 @@ internal sealed class Screen : IDisposable
             timeouts = 0;
             var stack = new Stack<(AutomationElement El, bool Cached)>();
             stack.Push((root, true));
+            // An open dialog is what the window is about now. On a page it can come after more text than there is room for.
+            foreach (var d in Dialogs(root)) stack.Push((d, CacheRequest.IsCachingActive));
             int count = 0;
             while (stack.Count > 0 && count < 2500 && output.Count < 90 && clock.ElapsedMilliseconds < ScanBudgetMs && !TimedOut)
             {

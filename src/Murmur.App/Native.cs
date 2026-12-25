@@ -11,7 +11,7 @@ internal static class Native
     // ---- Input -------------------------------------------------------------------------------------------------
 
     public const int INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
-    public const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4, KEYEVENTF_SCANCODE = 0x8;
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
     public const uint MOUSEEVENTF_MOVE = 0x1, MOUSEEVENTF_LEFTDOWN = 0x2, MOUSEEVENTF_LEFTUP = 0x4, MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10,
         MOUSEEVENTF_WHEEL = 0x800, MOUSEEVENTF_VIRTUALDESK = 0x4000, MOUSEEVENTF_ABSOLUTE = 0x8000;
 
@@ -21,15 +21,11 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)]
     public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public nint dwExtraInfo; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL, wParamH; }
-
     [StructLayout(LayoutKind.Explicit)]
     public struct InputUnion
     {
         [FieldOffset(0)] public MOUSEINPUT mi;
         [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -46,7 +42,7 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
     /// <summary>dwTime is the tick count (GetTickCount, milliseconds) of the last input in this session.</summary>
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-    public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79;
+    public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79, SM_SWAPBUTTON = 23;
 
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -87,7 +83,7 @@ internal static class Native
 
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     public static readonly nint HWND_TOPMOST = -1;
-    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
+    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
     public const int SW_RESTORE = 9;
 
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
@@ -116,14 +112,13 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
     public const int MDT_EFFECTIVE_DPI = 0;
-    public const int WM_DPICHANGED = 0x02E0;
+    public const int WM_DPICHANGED = 0x02E0, WM_DISPLAYCHANGE = 0x7E, WM_SETTINGCHANGE = 0x1A, SPI_SETWORKAREA = 0x2F;
 
     // ---- Hooks -------------------------------------------------------------------------------------------------
 
     public const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
     public const int WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
     public const int WM_LBUTTONDOWN = 0x201, WM_RBUTTONDOWN = 0x204, WM_MBUTTONDOWN = 0x207, WM_XBUTTONDOWN = 0x20B;
-    public const uint LLKHF_INJECTED = 0x10, LLMHF_INJECTED = 0x1;
 
     [StructLayout(LayoutKind.Sequential)] public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public nint dwExtraInfo; }
     [StructLayout(LayoutKind.Sequential)] public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public nint dwExtraInfo; }
@@ -150,20 +145,20 @@ internal static class Native
     [DllImport("user32.dll")] public static extern nuint SetTimer(nint hwnd, nuint id, uint ms, nint proc);
     [DllImport("user32.dll")] public static extern bool KillTimer(nint hwnd, nuint id);
 
-    // ---- Hotkey, session, power --------------------------------------------------------------------------------
+    // ---- Session, power, desktop -------------------------------------------------------------------------------
 
-    [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
-    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint hwnd, int id);
-    public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
-    public const int WM_HOTKEY = 0x312, WM_WTSSESSION_CHANGE = 0x2B1, WM_POWERBROADCAST = 0x218;
-    public const int WTS_CONSOLE_DISCONNECT = 0x2, WTS_REMOTE_DISCONNECT = 0x4, WTS_SESSION_LOCK = 0x7;
-    public const int PBT_APMSUSPEND = 0x4;
+    /// <summary>The desktop that gets the keyboard now. Windows refuses it for the lock screen and administrator prompts.</summary>
+    [DllImport("user32.dll", SetLastError = true)] public static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] public static extern bool CloseDesktop(nint desktop);
+    public const uint DESKTOP_READOBJECTS = 0x1;
+
+    public const int WM_WTSSESSION_CHANGE = 0x2B1, WM_POWERBROADCAST = 0x218;
+    public const int WTS_CONSOLE_CONNECT = 0x1, WTS_CONSOLE_DISCONNECT = 0x2, WTS_REMOTE_CONNECT = 0x3, WTS_REMOTE_DISCONNECT = 0x4, WTS_SESSION_LOCK = 0x7, WTS_SESSION_UNLOCK = 0x8;
+    public const int PBT_APMSUSPEND = 0x4, PBT_APMRESUMEAUTOMATIC = 0x12;
 
     [DllImport("wtsapi32.dll")] public static extern bool WTSRegisterSessionNotification(nint hwnd, int flags);
     [DllImport("wtsapi32.dll")] public static extern bool WTSUnRegisterSessionNotification(nint hwnd);
     public const int NOTIFY_FOR_THIS_SESSION = 0;
-
-    [DllImport("user32.dll", SetLastError = true)] public static extern bool DestroyIcon(nint icon);
 
     // ---- Processes ---------------------------------------------------------------------------------------------
 
@@ -255,10 +250,6 @@ internal static class Native
         try { return work.Wait(1500) && work.Result; }
         catch (Exception e) { Log("raise", e); return false; }
     }
-
-    /// <summary>The same as <see cref="Raise"/> without blocking the caller.</summary>
-    public static Task<bool> RaiseAsync(nint hwnd) =>
-        hwnd != 0 && Pid(hwnd) == Environment.ProcessId ? Task.FromResult(RaiseHere(hwnd)) : Task.Run(() => RaiseHere(hwnd));
 
     private static bool RaiseHere(nint hwnd)
     {

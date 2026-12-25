@@ -12,7 +12,8 @@ namespace Murmur.App;
 internal sealed record MicDevice(string Id, string Name, bool IsDefault);
 
 /// <summary>
-/// The microphone through WASAPI shared mode, on the Windows default recording device or a chosen one.
+/// The microphone through WASAPI shared mode, on the Windows default recording device or a chosen one. It is open only during
+/// a take, and each take finds its device anew, so a changed default, a new headset or a restarted audio service needs no care.
 /// Every WASAPI and MMDevice call runs on worker (MTA) threads, never on the WPF (STA) thread: COM objects made in one
 /// apartment do not work from the other. Audio arrives in the device's own format (usually 48 kHz float stereo) and is
 /// kept as mono at the device rate; <see cref="End"/> turns it into 16 kHz mono for the speech models.
@@ -27,91 +28,34 @@ internal sealed class Mic : IDisposable
     /// the owner stopped talking before letting go.
     /// </summary>
     public const int ShortestTailMs = 100;
-    /// <summary>With pre-roll on, this much sound from before the key press is kept.</summary>
-    public const int PreRollMs = 300;
+    /// <summary>The longest take. A key that got stuck must not keep the microphone on, nor fill the memory.</summary>
+    public const int MostSeconds = 120;
+    /// <summary>A driver that hangs may hold up the app this long, not longer.</summary>
+    private const int OpenMs = 3000;
 
+    /// <summary>Held by workers while they open or close a device. The UI thread never waits for it: a driver can hang.</summary>
+    private readonly object door = new();
+    /// <summary>Held for moments only. Guards everything below.</summary>
     private readonly object gate = new();
-    private MMDeviceEnumerator? enumerator;
-    private MMDeviceNotificationClient? notices;
     private WasapiCapture? capture;
     private MMDevice? device;
-    /// <summary>The open device's ID, read once when it opens. Notification callbacks compare against it without COM calls.</summary>
-    private volatile string? openId;
-    /// <summary>Counts takes, so an End that is still in its tail cannot stop the next take's device.</summary>
-    private int takeId;
     private TaskCompletionSource? stopped;
+    /// <summary>Counts takes, so work for an old one cannot touch the next.</summary>
+    private int takeId;
     private SampleKind kind;
     private int channels, rate;
-    private readonly List<float> take = new();
-    private readonly Queue<float> ring = new();
-    private readonly List<float> scratch = new();
+    private List<float> take = [];
     private float loudest;
-    private bool taking, stale;
+    private bool taking, ending;
     private DateTime began;
-    private string? deviceId;
-    private bool preRoll;
 
     public bool Taking { get { lock (gate) return taking; } }
 
-    /// <summary>Null follows the Windows default recording device, also when it changes. Otherwise a device ID from <see cref="Devices"/>.</summary>
-    public string? DeviceId
-    {
-        get => deviceId;
-        set { if (value == deviceId) return; deviceId = value; Reopen(); }
-    }
+    /// <summary>Null follows the Windows default recording device. Otherwise a device ID from <see cref="Devices"/>.</summary>
+    public string? DeviceId { get; set; }
 
-    /// <summary>
-    /// Off by default. On: the device stays open while idle and the last 300 ms before the key press are kept, so the
-    /// first syllable is never lost. Windows then shows the microphone as in use the whole time.
-    /// </summary>
-    public bool PreRoll
-    {
-        get => preRoll;
-        set
-        {
-            if (value == preRoll) return;
-            preRoll = value;
-            if (value) _ = Task.Run(() => { lock (gate) if (capture is null) OpenLocked(); });
-            else if (!Taking) _ = Task.Run(CloseDevice);
-        }
-    }
-
-    private MMDeviceEnumerator Enumerator()
-    {
-        if (enumerator is not null) return enumerator;
-        enumerator = new MMDeviceEnumerator();
-        try
-        {
-            // false: events arrive on the audio service's thread. The handler only marks state and hands work to the pool,
-            // because it must not call back into the audio stack there.
-            notices = enumerator.CreateNotificationClient(false);
-            // Handlers never take the gate or touch COM here: the audio service holds its own lock while it calls them.
-            notices.DefaultDeviceChanged += (_, e) =>
-            {
-                if (e.Flow != DataFlow.Capture || e.Role != Role.Console || deviceId is not null) return;
-                _ = Task.Run(Reopen);
-            };
-            notices.DeviceStateChanged += (_, e) => { if (e.DeviceId == openId) _ = Task.Run(Reopen); };
-        }
-        catch (Exception e) { Native.Log("mic notices", e); }
-        return enumerator;
-    }
-
-    /// <summary>The device changed: the next take opens the new one. An idle pre-roll stream moves at once.</summary>
-    private void Reopen()
-    {
-        lock (gate)
-        {
-            if (capture is null) return;
-            stale = true;
-            if (taking) return;
-        }
-        _ = Task.Run(() =>
-        {
-            CloseDevice();
-            if (preRoll) lock (gate) if (capture is null) OpenLocked();
-        });
-    }
+    /// <summary>The take cannot go on: the microphone went away or it got too long. Says why, on a worker thread. The take is still open.</summary>
+    public event Action<string>? Lost;
 
     /// <summary>Active recording devices. Runs on a worker thread; call it from any thread.</summary>
     public List<MicDevice> Devices() => Task.Run(() =>
@@ -119,48 +63,34 @@ internal sealed class Mic : IDisposable
         var list = new List<MicDevice>();
         try
         {
-            lock (gate)
-            {
-                var en = Enumerator();
-                string? fallback = null;
-                if (en.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var d)) using (d) fallback = d.ID;
-                using var all = en.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-                foreach (var m in all) using (m) list.Add(new MicDevice(m.ID, m.FriendlyName, m.ID == fallback));
-            }
+            using var en = new MMDeviceEnumerator();
+            string? fallback = null;
+            if (en.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var d)) using (d) fallback = d.ID;
+            using var all = en.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            foreach (var m in all) using (m) list.Add(new MicDevice(m.ID, m.FriendlyName, m.ID == fallback));
         }
         catch (Exception e) { Native.Log("mic list", e); }
         return list;
     }).GetAwaiter().GetResult();
 
-    /// <summary>Starts a take. Opens the device unless pre-roll keeps it open. False when there is no device or privacy settings block it.</summary>
+    /// <summary>Drops any take and starts a new one. False when there is no device, privacy settings block it or its driver hangs.</summary>
     public bool Begin()
     {
-        // WASAPI is opened on a worker thread. The WPF thread waits for it: opening takes tens of milliseconds.
-        return Task.Run(() =>
-        {
-            bool moved;
-            lock (gate) moved = capture is not null && stale && !preRoll;
-            if (moved) CloseDevice();
-            lock (gate)
-            {
-                if (capture is null && !OpenLocked()) return false;
-                take.Clear();
-                loudest = 0;
-                if (preRoll) { take.AddRange(ring); foreach (var v in ring) loudest = Math.Max(loudest, Math.Abs(v)); }
-                ring.Clear();
-                taking = true;
-                takeId++;
-                began = DateTime.UtcNow;
-                return true;
-            }
-        }).GetAwaiter().GetResult();
+        int mine;
+        lock (gate) { taking = false; mine = ++takeId; }
+        // Opening takes tens of milliseconds on a worker thread, and the WPF thread waits for it.
+        var open = Task.Run(() => Open(mine));
+        if (open.Wait(OpenMs)) return open.Result;
+        // The worker closes what it opens too late.
+        lock (gate) if (takeId == mine) { taking = false; takeId++; }
+        AppLog.Info("mic", "the microphone did not open in time");
+        return false;
     }
 
     /// <summary>
-    /// Ends the take after the tail and returns its audio as 16 kHz mono, the loudest sample, how long the key was held
-    /// and how long the tail ran.
+    /// Ends the take after the tail and returns its audio as 16 kHz mono, the loudest sample and how long the key was held.
     /// </summary>
-    public async Task<(float[] Audio, float Loudest, TimeSpan Held, double TailMs)?> End()
+    public async Task<(float[] Audio, float Loudest, TimeSpan Held)?> End()
     {
         TimeSpan held; int id; float peak;
         lock (gate)
@@ -179,76 +109,94 @@ internal sealed class Mic : IDisposable
             {
                 if (!taking || takeId != id) return null;   // stopped, or a new take began, during the tail
                 quiet = AudioMath.TailQuiet(take, rate, peak);
+                ending = quiet || tail.ElapsedMilliseconds >= TailMs;
             }
-            if (quiet || tail.ElapsedMilliseconds >= TailMs) break;
+            if (ending) break;
             await Task.Delay(20);
         }
-        var tailMs = tail.Elapsed.TotalMilliseconds;
-        if (!preRoll) await Task.Run(StopDeviceAsync);
+        await Task.Run(StopDevice);
         List<float> audio; int from; float loud;
         lock (gate)
         {
             if (!taking || takeId != id) return null;
             taking = false;
-            audio = new List<float>(take);
-            take.Clear();
+            (audio, take) = (take, []);
             from = rate; loud = loudest;
         }
-        if (!preRoll) await Task.Run(CloseDevice);
-        else if (stale) Reopen();
-        var resampled = from <= 0 ? Array.Empty<float>() : await Task.Run(() => AudioMath.Resample(audio, from));
-        return (resampled, loud, held, tailMs);
+        _ = Task.Run(CloseIdle);
+        return (await Task.Run(() => AudioMath.Resample(audio, from)), loud, held);
     }
 
-    /// <summary>Drops the take. The device closes unless pre-roll keeps it open.</summary>
+    /// <summary>Drops the take. The device closes on a worker thread.</summary>
     public void Abort()
     {
-        lock (gate) { taking = false; takeId++; take.Clear(); }
-        if (!preRoll) Task.Run(CloseDevice).Wait(1000);
+        lock (gate) { taking = false; takeId++; take = []; if (capture is null) return; }
+        _ = Task.Run(CloseIdle);
     }
 
-    // ---- the device ----------------------------------------------------------------------------------------------
+    // ---- the device, on worker threads ---------------------------------------------------------------------------
 
-    /// <summary>Must hold the gate and run on a worker thread.</summary>
-    private bool OpenLocked()
+    private bool Open(int mine)
     {
-        try
+        lock (door)
         {
-            var en = Enumerator();
-            MMDevice? d = null;
-            if (deviceId is not null)
-            {
-                try { d = en.GetDevice(deviceId); if (d.State != DeviceState.Active) { d.Dispose(); d = null; } }
-                catch (Exception e) { Native.Log("mic chosen", e); d = null; }
-            }
-            // The chosen device is gone: use the default rather than fail.
-            if (d is null && !en.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out d)) return false;
-            WasapiCapture? c = null;
+            Close();
+            WasapiCapture? c = null; MMDevice? d = null;
             try
             {
+                using (var en = new MMDeviceEnumerator())
+                {
+                    d = Chosen(en);
+                    // The chosen device is gone: use the default rather than fail.
+                    if (d is null && !en.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out d)) return false;
+                }
                 // Event-driven with 20 ms buffers: low delay, and nothing to poll.
                 c = new WasapiCapture(d, true, 20);
                 var f = c.WaveFormat;
                 if (Kind(f) is not { } k) throw new NotSupportedException("Recording format " + f);
-                kind = k; channels = f.Channels; rate = f.SampleRate;
                 var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                // Set before StartRecording: the first buffer checks that it comes from the current stream.
-                capture = c; device = d; stopped = done; stale = false; openId = d.ID;
                 c.DataAvailable += OnData;
-                c.RecordingStopped += (_, e) => { if (e.Exception is not null) Native.Log("mic stopped", e.Exception); done.TrySetResult(); };
-                c.StartRecording();
-                return true;
+                c.RecordingStopped += (sender, e) => { done.TrySetResult(); Stopped(sender, e.Exception); };
+                lock (gate)
+                {
+                    if (takeId == mine)
+                    {
+                        // Set before StartRecording: the first buffer checks that it comes from the current stream.
+                        kind = k; channels = f.Channels; rate = f.SampleRate;
+                        capture = c; device = d; stopped = done;
+                        take = []; loudest = 0; taking = true; ending = false; began = DateTime.UtcNow;
+                    }
+                }
+                if (Current(c))
+                {
+                    c.StartRecording();
+                    lock (gate) if (takeId == mine) { began = DateTime.UtcNow; return true; }
+                    // Dropped while it opened.
+                    Close();
+                    return false;
+                }
             }
-            catch
-            {
-                // Access denied (privacy settings), a device that vanished or an odd format: free it and report no mic.
-                capture = null; device = null; stopped = null; openId = null;
-                try { c?.Dispose(); } catch (Exception e) { Native.Log("mic dispose", e); }
-                d.Dispose();
-                throw;
-            }
+            // Access denied (privacy settings), a device that vanished or an odd format: free it and report no mic.
+            catch (Exception e) { Native.Log("mic", e); }
+            lock (gate) if (c is not null && ReferenceEquals(capture, c)) { capture = null; device = null; stopped = null; if (takeId == mine) taking = false; }
+            Free(c, d);
+            return false;
         }
-        catch (Exception e) { Native.Log("mic", e); return false; }
+    }
+
+    private bool Current(WasapiCapture c) { lock (gate) return ReferenceEquals(capture, c); }
+
+    private MMDevice? Chosen(MMDeviceEnumerator en)
+    {
+        if (DeviceId is not { } id) return null;
+        try
+        {
+            var d = en.GetDevice(id);
+            if (d.State == DeviceState.Active) return d;
+            d.Dispose();
+        }
+        catch (Exception e) { Native.Log("mic chosen", e); }
+        return null;
     }
 
     /// <summary>Called on the capture thread for every buffer.</summary>
@@ -256,49 +204,50 @@ internal sealed class Mic : IDisposable
     {
         lock (gate)
         {
-            if (!ReferenceEquals(sender, capture)) return;
-            scratch.Clear();
-            var loud = AudioMath.AppendMono(e.Buffer.AsSpan(0, e.BytesRecorded), kind, channels, scratch);
-            if (taking)
-            {
-                take.AddRange(scratch);
-                if (loud > loudest) loudest = loud;
-            }
-            else if (preRoll)
-            {
-                foreach (var v in scratch) ring.Enqueue(v);
-                var keep = rate * PreRollMs / 1000;
-                while (ring.Count > keep) ring.Dequeue();
-            }
+            if (!taking || !ReferenceEquals(sender, capture) || take.Count >= rate * MostSeconds) return;
+            var loud = AudioMath.AppendMono(e.Buffer.AsSpan(0, e.BytesRecorded), kind, channels, take);
+            if (loud > loudest) loudest = loud;
+            if (take.Count < rate * MostSeconds) return;
         }
+        Lost?.Invoke("That was longer than two minutes, so I stopped listening. Let go of the key and try again.");
+    }
+
+    /// <summary>The stream ended. Unless Murmur asked for it, the device was unplugged or taken away.</summary>
+    private void Stopped(object? sender, Exception? e)
+    {
+        if (e is not null) Native.Log("mic stopped", e);
+        lock (gate) if (!taking || ending || !ReferenceEquals(sender, capture)) return;
+        Lost?.Invoke("The microphone stopped while you spoke. Check it and try again.");
     }
 
     /// <summary>Stops the stream and waits for the last buffer (at most half a second, so a stuck device cannot hang).</summary>
-    private async Task StopDeviceAsync()
+    private async Task StopDevice()
     {
         WasapiCapture? c; TaskCompletionSource? done;
         lock (gate) { c = capture; done = stopped; }
-        if (c is null) return;
-        try { c.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); done?.TrySetResult(); }
-        if (done is not null) await Task.WhenAny(done.Task, Task.Delay(500));
+        if (c is null || done is null) return;
+        try { c.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); return; }
+        await Task.WhenAny(done.Task, Task.Delay(500));
     }
 
+    /// <summary>Closes the device unless a new take already uses it.</summary>
+    private void CloseIdle() { lock (door) if (!Taking) Close(); }
+
     /// <summary>
-    /// Detaches the stream under the gate, then stops and frees it outside the gate: disposing waits for the capture
-    /// thread, and that thread may be waiting for the gate in <see cref="OnData"/>.
+    /// Must hold the door, not the gate. Detaches the stream under the gate, then frees it outside: disposing waits for the
+    /// capture thread, and that thread may be waiting for the gate in <see cref="OnData"/>.
     /// </summary>
-    private void CloseDevice()
+    private void Close()
     {
         WasapiCapture? c; MMDevice? d;
-        lock (gate)
-        {
-            c = capture; d = device;
-            capture = null; device = null; stopped = null; openId = null;
-            ring.Clear();
-        }
-        if (c is null) return;
-        try { c.DataAvailable -= OnData; c.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); }
-        try { c.Dispose(); } catch (Exception e) { Native.Log("mic dispose", e); }
+        lock (gate) { (c, d) = (capture, device); capture = null; device = null; stopped = null; }
+        Free(c, d);
+    }
+
+    private static void Free(WasapiCapture? c, MMDevice? d)
+    {
+        try { c?.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); }
+        try { c?.Dispose(); } catch (Exception e) { Native.Log("mic dispose", e); }
         try { d?.Dispose(); } catch (Exception e) { Native.Log("mic dispose", e); }
     }
 
@@ -319,12 +268,5 @@ internal sealed class Mic : IDisposable
         };
     }
 
-    public void Dispose()
-    {
-        Task.Run(() =>
-        {
-            CloseDevice();
-            try { notices?.Dispose(); enumerator?.Dispose(); } catch (Exception e) { Native.Log("mic dispose", e); }
-        }).Wait(1500);
-    }
+    public void Dispose() { Abort(); Task.Run(CloseIdle).Wait(1500); }
 }
