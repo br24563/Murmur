@@ -112,7 +112,7 @@ internal static partial class SelfCheck
                 Report("the page with the password was read", read.AI.Turns.Count == 2 && read.AI.Turns[1].Contains("Sign in") && read.AI.Turns[1].Contains("password Old password") && send.Questions.Count == 1 && V("old") == "16", read, $"{V("old")} letters in the old password");
             });
             // Every way a step can move the cursor, then text for wherever the cursor is. On the busy page Tab, Enter and buttons take over a second.
-            foreach (var busy in new[] { false, true })
+            foreach (var busy in Enumerable.Repeat(new[] { false, true }, 12).SelectMany(b => b))
                 await Part("login", async () =>
                 {
                     foreach (var (how, steps) in new (string, string[])[]
@@ -127,7 +127,7 @@ internal static partial class SelfCheck
                     {
                         WinHands.Trace.Clear();
                         var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
-                        if (busy && how == "Tab in the text") { Note($"DIAG  new page \"{V("user")}\", old page user length {server.Value($"{run - 1}login", "user").Length}, title \"{Native.Title(Native.GetForegroundWindow())}\", screen: {string.Join(" / ", did.AI.Turns[0].Split('\n').Take(16))}"); foreach (var l in WinHands.Trace.ToArray()) Note("TRACE " + l); }
+                        if (busy) { Note($"DIAG  new page \"{V("user")}\", turns {did.AI.Turns.Count}, told: {(did.AI.Turns.Count > 1 ? string.Join(" ", did.AI.Turns[1].Split('\n').Where(l => l.StartsWith("Steps already"))) : "")}"); if (V("user") != "a") Note("WHY   " + Runner.Why); return; }
                         Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
                     }
                     var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);

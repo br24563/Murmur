@@ -471,11 +471,15 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
     }
 
     /// <summary>What a Yes was given for must still be true. A big window is not always read to its end, so a difference is looked at twice.</summary>
+    public static string Why = "";
     private async Task Unchanged(IReadOnlyList<(Target Field, string Text)> fields, IReadOnlyList<string> words, CancellationToken token, Func<Task<bool>>? still = null)
     {
         async Task<string?> Difference()
         {
             var now = await hands.Fields(token);
+            var w2 = await hands.Words(token);
+            string F(IEnumerable<(Target Field, string Text)> l) => string.Join(" ~ ", l.Select(f => $"{f.Field.Role} '{f.Field.Label}' {f.Text.Length}"));
+            Why = $"fields before [{F(fields)}] now [{F(now)}]; only before [{string.Join(" ~ ", Safety.Stakes(words).Except(Safety.Stakes(w2)))}] only now [{string.Join(" ~ ", Safety.Stakes(w2).Except(Safety.Stakes(words)))}] lines {words.Count} then {w2.Count}";
             if (!fields.Select(f => (f.Field.Role, f.Field.Label, f.Text)).SequenceEqual(now.Select(f => (f.Field.Role, f.Field.Label, f.Text)))) return "The message changed while I was asking.";
             if (!Safety.Stakes(words).SequenceEqual(Safety.Stakes(await hands.Words(token)))) return "The window changed while I was asking.";
             return still is null || await still() ? null : "The screen changed while I was asking.";
