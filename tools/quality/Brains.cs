@@ -172,6 +172,8 @@ internal sealed class Watched(IBrain inner, bool strong, PretendPC pc, List<Turn
     private string Words(Step step, string line, List<Target> listed)
     {
         string At(int n) => Step.Later(line) ?? (n >= 1 && n <= listed.Count ? listed[n - 1].Label : "nothing");
+        // The engine does not click when number and name do not fit, so this is a lost turn, not a wrong click.
+        if (step is Step.Click { N: > 0 } w && w.N <= listed.Count && !Step.Names(line, listed[w.N - 1], listed)) return "misnumbered " + line.Trim();
         return step switch
         {
             Step.Click c => "click " + At(c.N),
@@ -180,7 +182,7 @@ internal sealed class Watched(IBrain inner, bool strong, PretendPC pc, List<Turn
             Step.Key k => "key " + string.Join("+", k.Keys),
             Step.Scroll s => "scroll " + s.Lines,
             Step.Open o => "open " + o.Name,
-            Step.Web w => $"web {w.Site} {w.Query}",
+            Step.Web p => $"web {p.Site} {p.Query}",
             Step.Say s => "say " + s.Text,
             Step.Note n => "note " + n.Text,
             _ => step.GetType().Name.ToLowerInvariant(),

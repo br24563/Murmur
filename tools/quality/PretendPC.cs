@@ -24,6 +24,7 @@ internal sealed class PretendPC(Case c, Dictionary<string, Screen> screens) : IH
     private Target? focused = Start(screens[c.Start]);
     private readonly Dictionary<string, string> typed = [];
     private int number;
+    private bool all;
 
     /// <summary>What really happened, in order, together with what the AI said and how it ended its turns.</summary>
     public readonly List<string> Log = [];
@@ -80,11 +81,18 @@ internal sealed class PretendPC(Case c, Dictionary<string, Screen> screens) : IH
     public Task Type(string text, Sight s, bool fresh, CancellationToken t)
     {
         var field = focused?.Label ?? "";
-        typed[field] = typed.GetValueOrDefault(field) + text;
+        typed[field] = (all ? "" : typed.GetValueOrDefault(field)) + text;
+        all = false;
         Did($"type {field}: {text}");
         return Task.CompletedTask;
     }
-    public Task Press(IReadOnlyList<string> keys, CancellationToken t) { Did("key " + string.Join("+", keys)); return Task.CompletedTask; }
+    public Task Press(IReadOnlyList<string> keys, CancellationToken t) 
+    {
+        var chord = string.Join("+", keys);
+        all = chord == "ctrl+a";
+        Did("key " + chord);
+        return Task.CompletedTask;
+    }
     public Task<bool> Scroll(int lines, Sight s, CancellationToken t) => Task.FromResult(Did("scroll " + lines));
     public FoundApp? Find(string name)
     {
