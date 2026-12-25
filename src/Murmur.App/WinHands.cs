@@ -41,6 +41,8 @@ internal sealed class WinHands : IHands, IDisposable
         return front;
     }
 
+    internal static readonly System.Collections.Concurrent.ConcurrentQueue<string> Trace = new();
+    private static void T(string s) => Trace.Enqueue($"{Environment.TickCount64 % 100000} {s}");
     private Task<T> Off<T>(Func<T> read, CancellationToken token) => Task.Run(read, token);
 
     public async Task<Sight> Look(CancellationToken token)
@@ -203,10 +205,12 @@ internal sealed class WinHands : IHands, IDisposable
         {
             case Screen.Hit.Clear:
                 Input.Click(point, token: token);
+                T($"click {item.Target.Role} '{item.Target.Label}' at {point.X:0},{point.Y:0}, title '{Native.Title(shot.Front.Hwnd)}'");
                 if (item.Target.IsField || item.Target.Role == "password")
                 {
                     doubt = new(null, item.Element, Input.Touches);
                     await At(shot.Front, 600, token);
+                    { var f = await Off(() => screen.Focus(shot.Front), token); T($"after click: focus {f?.Target.Role} '{f?.Target.Label}', same {(f is { } ff ? Screen.Same(ff.Element, item.Element) : null)}, doubt {doubt is not null}"); }
                 }
                 return true;
             case Screen.Hit.Covered when await Off(() => screen.Press(item), token): return true;
@@ -219,6 +223,7 @@ internal sealed class WinHands : IHands, IDisposable
     {
         var front = await InFront(token);
         if (await At(front, 400, token) is not { } focus) throw new Miss("Click into a text field first.");
+        T($"type {text.Length}: focus {focus.Target.Role} '{focus.Target.Label}' at {focus.Target.Rect.X:0},{focus.Target.Rect.Y:0}, doubt {doubt is not null}, fresh {fresh}, title '{Native.Title(front.Hwnd)}'");
         // A new search replaces the old one. Adding to it finds nothing.
         if (fresh && await Off(() => screen.OldSearch(front), token)) { Same(sight); Input.Keys(["ctrl", "a"], token); await Task.Delay(30, token); }
         else if (!text.Contains('\n') && focus.Target.Role != "password" && await Off(() => screen.SetEmpty(focus.Element, text), token)) return;
@@ -250,6 +255,7 @@ internal sealed class WinHands : IHands, IDisposable
             while (lead.Behind(sent, await Length(), Environment.TickCount64)) { await Task.Delay(15, token); Same(sight); }
             Lost();
         }, strict, token);
+        { var f = await Off(() => screen.Focus(front), token); T($"typed: focus {f?.Target.Role} '{f?.Target.Label}', field length {await Length()}, strict {strict}, lost {lead.Lost}"); }
     }
 
     public async Task Press(IReadOnlyList<string> keys, CancellationToken token)

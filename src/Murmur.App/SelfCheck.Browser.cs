@@ -125,7 +125,9 @@ internal static partial class SelfCheck
                         ("a button that moves it later", ["type {field User} \"f\"", "click {button Jump later}", "type \"abc123\""]),
                     })
                     {
+                        WinHands.Trace.Clear();
                         var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
+                        if (busy && how == "Tab in the text") { Note($"DIAG  new page \"{V("user")}\", old page user length {server.Value($"{run - 1}login", "user").Length}, title \"{Native.Title(Native.GetForegroundWindow())}\", screen: {string.Join(" / ", did.AI.Turns[0].Split('\n').Take(16))}"); foreach (var l in WinHands.Trace.ToArray()) Note("TRACE " + l); }
                         Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
                     }
                     var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);
