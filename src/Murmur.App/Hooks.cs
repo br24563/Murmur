@@ -25,8 +25,9 @@ internal sealed class Hooks : IDisposable
     private volatile Desktop.TalkKey talk = Desktop.Talk(null);
 
     // Hook-thread state. Only the hook thread reads or writes these.
-    private bool holding, alone;
-    private long downAt, lastDown;
+    private readonly TalkHold hold = new();
+    /// <summary>When the release of right Alt was kept from apps. It must come out again, or Alt stays down.</summary>
+    private long owedAlt;
     private uint lastSeen = (uint)Environment.TickCount;
     private long lastReinstall, lastWatch;
 
@@ -48,7 +49,7 @@ internal sealed class Hooks : IDisposable
     /// <summary>Null when both hooks work, else what to tell the owner.</summary>
     public string? Problem { get; private set; }
 
-    public const uint RightAlt = 0xA5;
+    private const uint RightAlt = 0xA5;
 
     /// <summary>Input sent from inside a hook callback re-enters the hooks, so it goes out a moment later from a worker thread.</summary>
     private static void Later(Action send) => ThreadPool.UnsafeQueueUserWorkItem(_ =>
@@ -65,15 +66,15 @@ internal sealed class Hooks : IDisposable
     }
 
     /// <summary>A new talk key. A talk in progress is dropped, so the old key's release cannot be missed forever.</summary>
-    public void SetKey(string hotkey)
-    {
-        talk = Desktop.Talk(hotkey);
-        var id = threadId;
-        // The hook thread owns 'holding'. Ask it to reset; before it runs, nothing is held anyway.
-        if (id != 0) PostThreadMessageW(id, WM_RESET, 0, 0);
-    }
+    public void SetKey(string hotkey) { talk = Desktop.Talk(hotkey); Tell(WM_RESET); }
 
-    private const uint WM_RESET = 0x8000 + 3;
+    /// <summary>After sleep, the lock screen or a remote session: a key held before does not count, and the hooks are set again.</summary>
+    public void Renew() => Tell(WM_RENEW);
+
+    private const uint WM_RESET = 0x8000 + 3, WM_RENEW = 0x8000 + 4;
+
+    /// <summary>The hook thread owns what is held, so it is asked. Before it runs, nothing is held anyway.</summary>
+    private void Tell(uint message) { var id = threadId; if (id != 0) PostThreadMessageW(id, message, 0, 0); }
 
     private void Loop()
     {
@@ -91,9 +92,8 @@ internal sealed class Hooks : IDisposable
                 switch (msg.message)
                 {
                     case WM_TIMER when (nuint)msg.wParam == timer: Tick(); continue;
-                    case WM_RESET:
-                        if (holding) { holding = false; Post(() => Talk?.Invoke(false, false)); }
-                        continue;
+                    case WM_RESET: Say(hold.Drop()); continue;
+                    case WM_RENEW: Say(hold.Drop()); Uninstall(); Install(); continue;
                 }
             }
             TranslateMessage(ref msg); DispatchMessageW(ref msg);
@@ -130,6 +130,23 @@ internal sealed class Hooks : IDisposable
 
     private void Post(Action a) => ui.BeginInvoke(a, DispatcherPriority.Input);
 
+    /// <summary>Tells the UI what became of the talk key.</summary>
+    private void Say(TalkHold.News news)
+    {
+        var alone = news == TalkHold.News.Up && hold.Alone;
+        if (news is TalkHold.News.Again or TalkHold.News.Up or TalkHold.News.Dropped) Post(() => Talk?.Invoke(false, alone));
+        if (news is TalkHold.News.Again or TalkHold.News.Down) Post(() => Talk?.Invoke(true, true));
+    }
+
+    /// <summary>False behind the lock screen or an administrator prompt: Windows shows another desktop then, and no key reaches the hooks.</summary>
+    private static bool Here()
+    {
+        var desktop = OpenInputDesktop(0, false, DESKTOP_READOBJECTS);
+        if (desktop == 0) return false;
+        CloseDesktop(desktop);
+        return true;
+    }
+
     private static bool IsModifier(uint vk) => vk is 0x10 or 0x11 or 0x12 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C or 0x14;
 
     private static bool Down(uint vk) => (GetAsyncKeyState((int)vk) & 0x8000) != 0;
@@ -139,13 +156,17 @@ internal sealed class Hooks : IDisposable
     {
         var now = Environment.TickCount64;
         var key = talk;
-        // A lost key-up would leave the microphone on. Keys that the hook keeps from Windows never show as down, so only the others are checked.
-        if (holding && !key.Swallow && now - downAt > 150 && !Down(key.Vk))
+        // A lost key-up would leave the microphone on.
+        if (hold.Holding && hold.Check(now, key.Swallow, Down(key.Vk), Here()) is var news and not TalkHold.News.None)
         {
-            holding = false;
-            var only = alone;
             AppLog.Info("hooks", "the talk key was up without a key-up event");
-            Post(() => Talk?.Invoke(false, only));
+            Say(news);
+        }
+        // Windows refused the release that was sent in place of the real one (another desktop was on screen). Try until it is up.
+        if (owedAlt != 0 && now - owedAlt > 300)
+        {
+            owedAlt = Down(RightAlt) && !hold.Holding ? now : 0;
+            if (owedAlt != 0) Later(Input.ReleaseRightAlt);
         }
         if (now - lastWatch < 1000) return;
         lastWatch = now;
@@ -177,37 +198,29 @@ internal sealed class Hooks : IDisposable
         {
             if (down)
             {
-                var now = Environment.TickCount64;
-                if (!holding || Desktop.FreshPress(holding, lastDown, now))
-                {
-                    // A down long after the last one while "held" means the key-up was lost: end that talk first.
-                    if (holding) Post(() => Talk?.Invoke(false, false));
-                    holding = true; alone = true; downAt = now;
-                    // The Copilot key holds Win and Shift. A blank key now keeps their release from opening Start.
-                    if (key.Id == "copilot") Later(Input.Blank);
-                    Post(() => Talk?.Invoke(true, true));
-                }
-                lastDown = now;
+                owedAlt = 0;
+                var news = hold.Press(Environment.TickCount64);
+                // The Copilot key holds Win and Shift. A blank key now keeps their release from opening Start.
+                if (news != TalkHold.News.None && key.Id == "copilot") Later(Input.Blank);
+                Say(news);
             }
-            else if (up && holding)
+            else if (up && hold.Holding)
             {
-                holding = false;
-                var only = alone;
-                Post(() => Talk?.Invoke(false, only));
+                Say(hold.Release());
                 // Releasing right Alt alone opens the menu bar in many apps. Keep this release from apps and send it again
                 // after a blank key, from the hook thread's loop, never inside this callback.
-                if (key.Vk == RightAlt) { Later(Input.ReleaseRightAlt); return 1; }
+                if (key.Vk == RightAlt) { owedAlt = Environment.TickCount64; Later(Input.ReleaseRightAlt); return 1; }
             }
             // Caps Lock, F13 to F24 and the Copilot key never reach apps.
             if (key.Swallow) return 1;
             return CallNextHookEx(keyboard, code, wParam, lParam);
         }
-        if (down)
+        if (down && !TalkHold.MadeUpCtrl(k.vkCode, k.scanCode))
         {
-            if (holding)
+            if (hold.Holding)
             {
                 // Ctrl+C while holding right Ctrl is a shortcut, not talk.
-                if (alone) { alone = false; Post(() => TalkJoined?.Invoke()); }
+                if (hold.Join()) Post(() => TalkJoined?.Invoke());
                 Input.OwnerTouched();
             }
             // Typing in Murmur's own box or settings is not a takeover.
@@ -254,9 +267,5 @@ internal sealed class Hooks : IDisposable
         Post(() => Front?.Invoke(hwnd));
     }
 
-    public void Dispose()
-    {
-        var id = threadId;
-        if (id != 0) PostThreadMessageW(id, WM_QUIT, 0, 0);
-    }
+    public void Dispose() => Tell(WM_QUIT);
 }
