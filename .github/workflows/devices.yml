@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { machine: windows-latest, chip: win-x64, screen: 1 }
-          - { machine: windows-11-arm, chip: win-arm64, screen: 1 }
+          - { machine: windows-latest, chip: win-x64 }
+          - { machine: windows-11-arm, chip: win-arm64 }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 8
     steps:
@@ -25,8 +25,6 @@ jobs:
         run: dotnet publish src/Murmur.App -c Release -r ${{ matrix.chip }} --self-contained true -o out/Murmur
       - name: Use it on this desktop
         shell: pwsh
-        env:
-          MURMUR_CHECK_SCREEN: ${{ matrix.screen }}
         run: |
           $p = Start-Process out/Murmur/Murmur.exe -ArgumentList "--check-devices", "out/check" -PassThru
           $done = $p.WaitForExit(120000)

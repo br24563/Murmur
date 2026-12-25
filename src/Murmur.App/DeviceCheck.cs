@@ -148,7 +148,7 @@ internal static class DeviceCheck
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
         var other = modes.Where(m => m.Height != now.Height && m.Height >= 600 && m.Bits == now.Bits).OrderBy(m => m.Height).FirstOrDefault();
         note($"screen {now.Width}x{now.Height}, other sizes: {string.Join(" ", modes.Select(m => $"{m.Width}x{m.Height}").Distinct())}");
-        if (other.Height == 0 || Environment.GetEnvironmentVariable("MURMUR_CHECK_SCREEN") != "1") note("NOT TESTED  a screen that changes size: not asked for, or it has only one size");
+        if (other.Height == 0) note("NOT TESTED  a screen that changes size: this one has only one");
         else
         {
             other.Fields = 0x80000 | 0x100000;
