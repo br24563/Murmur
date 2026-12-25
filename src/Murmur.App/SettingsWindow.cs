@@ -11,7 +11,9 @@ internal sealed class SettingsWindow : Window
 {
     private readonly Controller app;
     private readonly Dictionary<Choice, (RadioButton Pick, TextBlock State, TextBox Help)> rows = [];
-    private readonly TextBlock speechState = Text(""), keyNote = Text(""), trouble = Text("", Look.Warn);
+    private readonly TextBlock keyNote = Text(""), trouble = Text("", Look.Warn);
+    // A text box, so a link in it can be copied.
+    private readonly TextBox speechState = Copyable(new(0, 2, 0, 6));
     private readonly ProgressBar bar = new() { Height = 6, Maximum = 1, Margin = new(0, 8, 0, 0), Foreground = Look.Accent, Background = Look.Line, BorderThickness = new(0) };
     private readonly Button setUp = Press("Set up speech"), cancel = Press("Cancel"), save = Press("Check and save"), remove = Press("Remove key");
     private readonly PasswordBox key = new() { Padding = new(8, 6, 8, 6), Background = Look.Card, Foreground = Look.Ink, BorderBrush = Look.Line, CaretBrush = Look.Ink };
@@ -37,7 +39,7 @@ internal sealed class SettingsWindow : Window
             var pick = new RadioButton { Content = c.ToString(), GroupName = "ai", Foreground = Look.Ink, FontWeight = FontWeights.SemiBold, FontSize = 14 };
             var state = Text("Checking", Look.Soft);
             // A text box, so the command can be selected and copied.
-            var help = new TextBox { IsReadOnly = true, BorderThickness = new(0), Background = Brushes.Transparent, Foreground = Look.Soft, TextWrapping = TextWrapping.Wrap, Margin = new(20, 2, 0, 10) };
+            var help = Copyable(new(20, 2, 0, 10));
             pick.Checked += (_, _) => app.Pick(c);
             var line = new DockPanel(); DockPanel.SetDock(state, Dock.Right); line.Children.Add(state); line.Children.Add(pick);
             ai.Children.Add(line); ai.Children.Add(help);
@@ -59,7 +61,7 @@ internal sealed class SettingsWindow : Window
 
         var talk = Pick(Desktop.TalkKeys.Select(k => ((string?)k.Id, k.Name)), app.Settings.TalkKey, id => app.SetTalkKey(id!));
         var microphone = new ContentControl();
-        page.Children.Add(Card("Hold to talk", talk));
+        page.Children.Add(Card("Hold to talk", Text("If nothing happens when you hold it, another app may use that key. Pick another one. Murmur stays by the clock when you close this window.", Look.Soft), talk));
         page.Children.Add(Card("Microphone", microphone));
         _ = Microphones(microphone);
         page.Children.Add(Text("Your request, the names of buttons on screen, and window text when a request needs it go to the AI you chose. Sending, paying and deleting always wait for your Yes.", Look.Soft));
@@ -94,11 +96,12 @@ internal sealed class SettingsWindow : Window
         Say(trouble, app.HooksProblem ?? "", Look.Warn);
         var now = SpeechSetup.Installing;
         var ready = SpeechSetup.Ready;
-        Say(speechState, now is null ? ready ? "Ready" : SpeechSetup.Error ?? $"Needs one download of {SpeechModels.Parakeet.SizeText}. It understands English." : now.Stage switch
+        speechState.Foreground = ready && now is null ? Look.Good : Look.Ink;
+        speechState.Text = now is null ? ready ? $"Ready. Hold {Desktop.Talk(app.Settings.TalkKey).Name}, speak, and let go." : SpeechSetup.Error ?? $"Needs one download of {SpeechModels.Parakeet.SizeText}. It understands English." : now.Stage switch
         {
-            SpeechStage.Downloading => $"Downloading, {now.Done / 1_000_000} of {now.Total / 1_000_000} MB",
+            SpeechStage.Downloading => now.Total == 0 ? "Starting the download" : $"Downloading, {now.Done / 1_000_000} of {now.Total / 1_000_000} MB",
             SpeechStage.Checking => "Checking the download", SpeechStage.Unpacking => "Unpacking", SpeechStage.Loading => "Loading", _ => "Almost done",
-        }, ready && now is null ? Look.Good : Look.Ink);
+        };
         bar.Value = now?.Fraction ?? 0;
         bar.Visibility = cancel.Visibility = now is null ? Visibility.Collapsed : Visibility.Visible;
         setUp.Visibility = ready || now is not null ? Visibility.Collapsed : Visibility.Visible;
@@ -122,6 +125,7 @@ internal sealed class SettingsWindow : Window
     // ---- small parts -----------------------------------------------------------------------------------------------
 
     private static TextBlock Text(string s, Brush? color = null) => new() { Text = s, Foreground = color ?? Look.Ink, TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 6) };
+    private static TextBox Copyable(Thickness margin) => new() { IsReadOnly = true, BorderThickness = new(0), Background = Brushes.Transparent, Foreground = Look.Soft, TextWrapping = TextWrapping.Wrap, Margin = margin };
     private static void Say(TextBlock t, string s, Brush color) { t.Text = s; t.Foreground = color; t.Visibility = s.Length == 0 ? Visibility.Collapsed : Visibility.Visible; }
     private static Button Press(string s) => new() { Content = s, Margin = new(0, 8, 8, 0) };
     private static StackPanel Row(params UIElement[] parts) { var p = new StackPanel { Orientation = Orientation.Horizontal }; foreach (var x in parts) p.Children.Add(x); return p; }

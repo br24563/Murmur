@@ -7,7 +7,7 @@ namespace Murmur.Quality;
 /// <summary>Counts every request to Claude in a file and refuses to go past the limit.</summary>
 internal sealed class Meter(string file)
 {
-    public const int Most = 500;
+    public const int Most = 551;
     private static readonly object Gate = new();
 
     public int Used { get { lock (Gate) return File.Exists(file) ? int.Parse(File.ReadAllText(file).Trim()) : 0; } }

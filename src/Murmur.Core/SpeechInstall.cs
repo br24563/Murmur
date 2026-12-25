@@ -58,7 +58,7 @@ public sealed class SpeechInstall(SpeechModel m, string folder, HttpClient http,
     private void CheckSpace(long have)
     {
         var need = SpeechModels.SpaceNeeded(m) - have;
-        if (free() < need) throw new Halt($"Not enough free disk space for the speech model. It needs about {need / 1_000_000} MB on {Path.GetPathRoot(Path.GetFullPath(folder))}.");
+        if (free() < need) throw new Halt($"Not enough free disk space for the speech model. It needs about {need / 1_000_000} MB on {Path.GetPathRoot(Path.GetFullPath(folder))}. Make room and try again.");
     }
 
     /// <summary>Downloads to the .part file, going on from its end when the server allows it.</summary>
@@ -70,14 +70,14 @@ public sealed class SpeechInstall(SpeechModel m, string folder, HttpClient http,
         if (have > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
         using var response = await Patiently(t => http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, t), token);
         // A sign-in page of a hotel or a company answers in place of the real server. Keep what came before.
-        if (response.Content.Headers.ContentType?.MediaType == "text/html") throw new HttpRequestException("A web page came instead of the speech model.");
+        if (response.Content.Headers.ContentType?.MediaType == "text/html") throw new Halt("This network sent a web page instead of the speech model. If it wants you to sign in to use the internet, do that in a browser and try again.");
         var next = have == 0
             ? response.StatusCode == HttpStatusCode.OK ? SpeechModels.Next.Restart : SpeechModels.Next.Fail
             : SpeechModels.AfterRange((int)response.StatusCode, have, response.Content.Headers.ContentRange?.From, have, m.Size);
         switch (next)
         {
             case SpeechModels.Next.Complete: return;
-            case SpeechModels.Next.Fail: throw new HttpRequestException($"Speech model download answered {(int)response.StatusCode}.");
+            case SpeechModels.Next.Fail: throw new Halt($"The speech model cannot be downloaded right now (error {(int)response.StatusCode} from its source). Try again later.");
             case SpeechModels.Next.Restart: have = 0; break;
         }
         // Another size than expected means another file. Say so now, not after the whole download.

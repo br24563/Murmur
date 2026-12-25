@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [notepad, windows, edge, chrome]
+        part: [notepad, windows, edge, chrome, speed]
     name: windows (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 20
@@ -31,7 +31,7 @@ jobs:
           name: Murmur-win-x64
           path: out/Murmur
       - name: Speech model from the last run
-        if: matrix.part == 'notepad'
+        if: matrix.part == 'notepad' || matrix.part == 'speed'
         uses: actions/cache@v4
         with:
           path: ~/AppData/Local/Murmur/models
@@ -42,13 +42,20 @@ jobs:
           MURMUR_CHECK_PART: ${{ matrix.part }}
         run: |
           New-Item -ItemType Directory -Force out/check | Out-Null
-          if ($env:MURMUR_CHECK_PART -eq 'notepad') {
+          if ($env:MURMUR_CHECK_PART -in 'notepad', 'speed') {
             Add-Type -AssemblyName System.Speech
-            $wav = Join-Path (Resolve-Path out/check) "said.wav"
-            $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
-            $voice.SetOutputToWaveFile($wav, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, Sixteen, Mono))
-            $voice.Speak("Open notepad and write a shopping list"); $voice.Dispose()
-            $env:MURMUR_CHECK_SPEECH = $wav
+            function Say($name, $words) {
+              $wav = Join-Path (Resolve-Path out/check) $name
+              $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+              $voice.SetOutputToWaveFile($wav, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, Sixteen, Mono))
+              $voice.Speak($words); $voice.Dispose()
+              return $wav
+            }
+            $env:MURMUR_CHECK_SPEECH = Say "said.wav" "Open notepad and write a shopping list"
+            if ($env:MURMUR_CHECK_PART -eq 'speed') {
+              Say "said 1.wav" "Scroll down" | Out-Null
+              Say "said 2.wav" "Reply to Anna that I will be about ten minutes late for the meeting this morning, and ask her to start without me" | Out-Null
+            }
           }
           $env:MURMUR_CHECK_PAGE = Resolve-Path tests/page/check.html
           $p = Start-Process out/Murmur/Murmur.exe -ArgumentList "--check", "out/check" -PassThru

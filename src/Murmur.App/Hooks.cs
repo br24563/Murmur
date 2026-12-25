@@ -111,8 +111,8 @@ internal sealed class Hooks : IDisposable
         mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc!, module, 0);
         var mouseError = mouse == 0 ? Marshal.GetLastWin32Error() : 0;
         string? problem = null;
-        if (keyboard == 0) problem = $"The talk key does not work: Windows refused the keyboard hook (error {keyError}). Quit Murmur and open it again.";
-        else if (mouse == 0) problem = $"Clicks do not stop requests: Windows refused the mouse hook (error {mouseError}). Quit Murmur and open it again.";
+        if (keyboard == 0) problem = $"The talk key does not work: Windows did not let Murmur see it (error {keyError}). Quit Murmur and open it again.";
+        else if (mouse == 0) problem = $"A click or the mouse does not stop a request: Windows did not let Murmur see them (error {mouseError}). Quit Murmur and open it again.";
         if (problem is not null) AppLog.Info("hooks", problem);
         lastSeen = (uint)Environment.TickCount;
         if (problem != Problem)

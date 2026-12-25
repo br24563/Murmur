@@ -50,10 +50,12 @@ internal sealed class WinHands : IHands, IDisposable
         // A window that is still loading, or a browser that only now builds its list, shows almost nothing.
         if (!awake.ContainsKey(front.Hwnd) && shot?.HasPage != true)
         {
-            var limit = Young(front.AppPid) ? 8000 : 3000;
-            var waited = Stopwatch.StartNew();
+            // File Explorer always runs, so the age of its program says nothing about the window.
+            var limit = shot?.Folder == true || Young(front.AppPid) ? 8000 : 3000;
+            var waited = Stopwatch.StartNew(); long? bars = null;
             while (waited.ElapsedMilliseconds < limit && shot?.HasPage != true)
             {
+                if (shot is not null && Loading.BarsOnly(shot.Folder, shot.Targets) && waited.ElapsedMilliseconds - (bars ??= waited.ElapsedMilliseconds) >= Loading.FilesMs) break;
                 await Task.Delay(200, token);
                 shot = await Off(() => screen.Scan(front), token);
             }

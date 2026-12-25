@@ -54,6 +54,18 @@ public sealed class ClaudeSession : IBrain, IDisposable
     private Request? reply;
     private bool busy;
     private Tail errors = new();
+    /// <summary>After this many turns a process is replaced: old target lists only add delay and cost.</summary>
+    internal int MostTurns { get; init; } = 16;
+
+    /// <summary>The next process. It gets ready while the old one still answers, so no request waits for the change.</summary>
+    private sealed class Spare(Process process, StreamWriter input, Tail errors)
+    {
+        public Process Process => process;
+        public StreamWriter Input => input;
+        public Tail Errors => errors;
+        public bool Ready;
+    }
+    private Spare? spare;
 
     public ClaudeSession(string model, bool quick, string folder, IEnumerable<string>? apps = null, string? executable = null)
     {
@@ -134,7 +146,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
         return list;
     }
 
-    public const string ShimOnlyText = "Only the npm claude.cmd was found, without a native claude.exe. Murmur needs the native Claude Code for Windows (claude.exe): in PowerShell run irm https://claude.ai/install.ps1 | iex, sign in, then try again.";
+    public const string ShimOnlyText = "Murmur needs Claude Code from its own Windows installer, not the one from npm. Settings shows the command.";
 
     /// <summary>
     /// The first claude.exe that exists, or null. An npm install counts when its package holds a native claude.exe.
@@ -206,10 +218,12 @@ public sealed class ClaudeSession : IBrain, IDisposable
     {
         _ = Task.Run(async () =>
         {
-            try { await foreach (var _ in Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { } }
+            try { await foreach (var _ in Lines(WarmUp)) { } }
             catch { }
         });
     }
+
+    private const string WarmUp = "App: none\nTargets:\n(none)\nRequest: reply done";
 
     public async IAsyncEnumerable<string> Lines(string turn, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -235,7 +249,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
                 process = null; input = null; busy = false; reply = null;
                 Kill(old);
                 Next();
-                rewarm = !busy && waiting.Count == 0;
+                rewarm = Idle;
             }
         }
         request.Finish(new OperationCanceledException(token));
@@ -248,13 +262,51 @@ public sealed class ClaudeSession : IBrain, IDisposable
 
     // ---- Internals (all called with the gate held) ---------------------------------------------------------------
 
-    private void Renew()
+    /// <summary>Starts the next process and gives it its warm-up turn. When that fails, the old one goes on and a later turn tries again.</summary>
+    private void Prepare()
     {
-        var old = process;
-        process = null; input = null;
-        Kill(old);
-        if (waiting.Count == 0) Warm();
+        Spare next;
+        try { var (p, i, e) = Launch(); next = spare = new(p, i, e); }
+        catch (BrainError) { return; }
+        _ = Task.Run(async () =>
+        {
+            var ready = false;
+            try
+            {
+                using var limit = new CancellationTokenSource(Limit(quick, 0));
+                await next.Input.WriteAsync((Message(WarmUp) + "\n").AsMemory(), limit.Token).ConfigureAwait(false);
+                await next.Input.FlushAsync(limit.Token).ConfigureAwait(false);
+                while (await next.Process.StandardOutput.ReadLineAsync(limit.Token).ConfigureAwait(false) is { } line)
+                {
+                    if (Event(line) is not { } ev || (string?)ev["type"] != "result") continue;
+                    ready = !Failed(ev);
+                    break;
+                }
+            }
+            catch (Exception) { }
+            lock (gate)
+            {
+                if (!ReferenceEquals(spare, next)) return;   // stopped meanwhile
+                if (!ready) { Kill(next.Process); spare = null; return; }
+                next.Ready = true;
+                if (!busy) Adopt();
+            }
+        });
     }
+
+    /// <summary>Puts a process that is ready in the place of the old one, between two turns.</summary>
+    private void Adopt()
+    {
+        if (spare is not { Ready: true } next) return;
+        var old = process;
+        spare = null; process = next.Process; input = next.Input; errors = next.Errors;
+        text = ""; turns = 1;
+        Kill(old);
+        _ = Task.Run(() => ReadLoop(next.Process));
+    }
+
+    /// <summary>Nothing runs or gets ready, so the next request would pay for the start.</summary>
+    private bool Idle => !busy && waiting.Count == 0 && process is null && spare is null;
 
     private static void Kill(Process? p)
     {
@@ -264,21 +316,25 @@ public sealed class ClaudeSession : IBrain, IDisposable
 
     private void Next()
     {
-        if (busy || waiting.Count == 0) return;
+        if (busy) return;
+        Adopt();
+        if (waiting.Count == 0) return;
         var req = waiting[0]; waiting.RemoveAt(0);
         try { Start(); }
         catch (Exception e) { req.Finish(e); Next(); return; }
         busy = true; text = ""; turns++; reply = req;
         turnId++; answers = 0; lastWord = Environment.TickCount64;
         Watch(turnId);
-        var message = new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = req.Turn } };
         try
         {
-            input!.Write(message.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n");
+            input!.Write(Message(req.Turn) + "\n");
             input.Flush();
         }
         catch (Exception) { Teardown(new BrainError("Claude stopped. Try again.")); }
     }
+
+    private static string Message(string turn) =>
+        new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = turn } }.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
     /// <summary>A stalled reply ends the request. Late steps must never run on a changed screen.</summary>
     private void Watch(int id)
@@ -295,7 +351,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
                     var limit = Limit(quick, turns);
                     if (Environment.TickCount64 - lastWord < limit) continue;
                     Teardown(new BrainError("Claude took too long, so I stopped. Try again."));
-                    if (!busy && waiting.Count == 0) Warm();
+                    if (Idle) Warm();
                     return;
                 }
             }
@@ -305,13 +361,22 @@ public sealed class ClaudeSession : IBrain, IDisposable
     private void Start()
     {
         if (process is { HasExited: false }) return;
+        var (p, i, tail) = Launch();
+        text = ""; turns = 0;
+        process = p; input = i; errors = tail;
+        _ = Task.Run(() => ReadLoop(p));
+    }
+
+    /// <summary>Starts claude.exe. Nobody reads its answers yet.</summary>
+    private (Process, StreamWriter, Tail) Launch()
+    {
         var path = executableOverride ?? Executable()
-            ?? throw new BrainError("Claude Code is not installed. Install it and sign in, or choose another AI in Settings.");
+            ?? throw new BrainError("Claude Code is not installed. Settings shows how to get it, or choose another AI there.");
         Directory.CreateDirectory(folder);
         // The prompt goes in a file: a long command line is fragile on Windows, and the file keeps quotes and line breaks exact.
         var promptFile = PromptFile(folder, Environment.ProcessId, system);
         try { WritePrompt(promptFile, system); }
-        catch (Exception e) { throw new BrainError("Murmur could not write its instructions file: " + e.GetType().Name); }
+        catch (Exception e) { throw new BrainError($"Murmur could not write a file it needs ({e.GetType().Name}). Check that the disk is not full and try again."); }
         var info = new ProcessStartInfo(path)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
@@ -339,8 +404,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
             info.Environment[pathKey] = dir + Path.PathSeparator + (info.Environment.TryGetValue(pathKey, out var old) ? old : "");
         }
         var p = new Process { StartInfo = info };
-        text = ""; turns = 0;
-        var tail = errors = new Tail();
+        var tail = new Tail();
         p.ErrorDataReceived += (_, e) => { if (e.Data is { } line) tail.Add(line); };
         try { p.Start(); }
         catch (Exception e)
@@ -348,10 +412,9 @@ public sealed class ClaudeSession : IBrain, IDisposable
             Diagnostics?.Invoke("claude start failed: " + e.GetType().Name + ": " + e.Message);
             throw new BrainError("Claude Code could not start: " + Core.Text.Prefix(e.Message, 120));
         }
-        process = p; input = p.StandardInput;
-        input.AutoFlush = false;
+        p.StandardInput.AutoFlush = false;
         p.BeginErrorReadLine();
-        _ = Task.Run(() => ReadLoop(p));
+        return (p, p.StandardInput, tail);
     }
 
     private static readonly object PromptGate = new();
@@ -427,15 +490,29 @@ public sealed class ClaudeSession : IBrain, IDisposable
         {
             foreach (var w in waiting) w.Finish(new OperationCanceledException());
             waiting.Clear();
+            Kill(spare?.Process); spare = null;
         }
         else Next();
     }
 
+    private static JsonObject? Event(string raw) { try { return JsonNode.Parse(raw) as JsonObject; } catch (JsonException) { return null; } }
+    private static bool Failed(JsonObject result) => result["is_error"] is JsonValue v && v.TryGetValue<bool>(out var bad) && bad;
+
+    /// <summary>What to tell the owner when Claude Code gives a reason. Its own advice, such as /login, is for its own window.</summary>
+    internal static string Plain(string why)
+    {
+        bool Says(params string[] any) => any.Any(a => why.Contains(a, StringComparison.OrdinalIgnoreCase));
+        if (Says("/login", "not logged in", "authenticat", "invalid api key")) return SignedOutText;
+        if (Says("unknown option")) return "Your Claude Code does not fit this Murmur. In PowerShell run  claude update  and try again.";
+        if (Says("unable to connect", "connection error", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT")) return "Claude cannot be reached. Check the internet connection and try again.";
+        return "Claude: " + Core.Text.Prefix(why, 160);
+    }
+
+    private const string SignedOutText = "Claude is not signed in. In PowerShell run  claude auth login  and try again.";
+
     private void Read(string raw)
     {
-        JsonNode? node;
-        try { node = JsonNode.Parse(raw); } catch (JsonException) { return; }
-        if (node is not JsonObject ev) return;
+        if (Event(raw) is not { } ev) return;
         switch ((string?)ev["type"])
         {
             case "stream_event":
@@ -459,10 +536,10 @@ public sealed class ClaudeSession : IBrain, IDisposable
             }
             case "result":
             {
-                if (ev["is_error"] is JsonValue v && v.TryGetValue<bool>(out var bad) && bad)
+                if (Failed(ev))
                 {
                     var why = (string?)ev["result"] ?? "request failed";
-                    reply?.Finish(new BrainError("Claude: " + Core.Text.Prefix(why, 160)));
+                    reply?.Finish(new BrainError(Plain(why)));
                 }
                 else
                 {
@@ -470,8 +547,8 @@ public sealed class ClaudeSession : IBrain, IDisposable
                     reply?.Finish();
                 }
                 reply = null; busy = false;
-                // Old target lists only add delay and cost. Start clean.
-                if (turns >= 16) Renew();
+                // Every so many turns, so that a process that will not start is not tried after each one.
+                if (turns % MostTurns == 0 && spare is null) Prepare();
                 Next();
                 return;
             }
@@ -499,19 +576,13 @@ public sealed class Tail
 
     public IReadOnlyList<string> Lines { get { lock (gate) return lines.ToList(); } }
 
-    /// <summary>
-    /// What the owner sees when the process ended: the exit code and the last error lines, short. Without any error
-    /// text a signed-out login is the usual reason.
-    /// </summary>
+    /// <summary>What the owner sees when the process ended. Without any error text a signed-out login is the usual reason.</summary>
     public string Format(int? exitCode)
     {
         var last = Lines.Skip(Math.Max(0, Lines.Count - 2)).ToList();
-        var code = exitCode is { } c ? $" (exit code {c})" : "";
-        if (last.Count == 0) return $"Claude stopped{code}. Open Claude Code and check you are signed in.";
-        var why = Text.Prefix(string.Join(" | ", last), 220);
-        var login = last.Any(l => l.Contains("login", StringComparison.OrdinalIgnoreCase) || l.Contains("log in", StringComparison.OrdinalIgnoreCase)
-                                  || l.Contains("sign in", StringComparison.OrdinalIgnoreCase) || l.Contains("signed in", StringComparison.OrdinalIgnoreCase)
-                                  || l.Contains("auth", StringComparison.OrdinalIgnoreCase) || l.Contains("api key", StringComparison.OrdinalIgnoreCase));
-        return $"Claude stopped{code}: {why}" + (login ? " Check you are signed in." : "");
+        if (last.Count == 0) return "Claude stopped. If it happens again, run  claude auth login  in PowerShell to sign in.";
+        var said = string.Join(" | ", last);
+        var plain = ClaudeSession.Plain(said);
+        return plain.StartsWith("Claude: ", StringComparison.Ordinal) ? $"Claude stopped{(exitCode is { } c ? $" (exit code {c})" : "")}: {Text.Prefix(said, 110)} Try again." : plain;
     }
 }
