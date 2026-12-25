@@ -614,8 +614,8 @@ internal sealed class Screen : IDisposable
     }
 
     /// <summary>
-    /// What the window says, an open dialog first, then in reading order, for a request that needs an answer. Never what is inside text fields.
-    /// Documents with no parts of their own (Notepad, Word) give their visible text through the Text pattern.
+    /// What the window says, an open dialog first, then in reading order, for a request that needs an answer. Never what is inside text fields,
+    /// nor the names of a browser's own buttons. Documents with no parts of their own (Notepad, Word) give their visible text through the Text pattern.
     /// </summary>
     public List<string> Words(Front front)
     {
@@ -629,21 +629,25 @@ internal sealed class Screen : IDisposable
             if (Root(front.Hwnd) is not { } root || Read(root) is not { } top) return output;
             var frame = Empty(top.Box) ? new RectD(-1e6, -1e6, 2e6, 2e6) : top.Box;
             timeouts = 0;
-            var stack = new Stack<(AutomationElement El, bool Cached)>();
-            stack.Push((root, true));
+            // Bar: a browser's own bar. Page: inside a web page, whose own bars are part of it.
+            var stack = new Stack<(AutomationElement El, bool Cached, bool Bar, bool Page)>();
+            stack.Push((root, true, false, false));
             // An open dialog is what the window is about now. On a page it can come after more text than there is room for.
-            foreach (var d in Dialogs(root)) stack.Push((d, CacheRequest.IsCachingActive));
+            foreach (var d in Dialogs(root)) stack.Push((d, CacheRequest.IsCachingActive, false, false));
             int count = 0;
             while (stack.Count > 0 && count < 2500 && output.Count < 90 && clock.ElapsedMilliseconds < ScanBudgetMs && !TimedOut)
             {
-                var (node, cached) = stack.Pop();
+                var (node, cached, bar, page) = stack.Pop();
                 count++;
                 if (Read(node) is not { } info || info.Password || info.Editable || info.Type is ControlType.Edit or ControlType.ComboBox or ControlType.Menu) continue;
                 if (count > 1 && !Empty(info.Box) && !Intersects(info.Box, frame)) continue;
-                Add(info.Name); Add(info.Help);
+                page |= info.Type == ControlType.Document;
+                bar = !page && (bar || (info.Type == ControlType.ToolBar && info.Framework is "Chrome" or "Gecko"));
+                // Its buttons come and go by themselves, such as "Sign in to Chrome?". After a question that looked like a change of the page.
+                if (!(bar && info.Type is ControlType.Button or ControlType.SplitButton)) { Add(info.Name); Add(info.Help); }
                 var kids = Kids(node, cached);
                 if (kids.Kids.Length == 0 && info.Type == ControlType.Document && documents.Count < 2) documents.Add(node);
-                foreach (var k in kids.Kids.Take(300).Reverse()) stack.Push((k, kids.Cached));
+                foreach (var k in kids.Kids.Take(300).Reverse()) stack.Push((k, kids.Cached, bar, page));
             }
         }
         foreach (var doc in documents)

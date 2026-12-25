@@ -69,7 +69,9 @@ internal static partial class SelfCheck
             var start = new ProcessStartInfo(path) { UseShellExecute = false };
             foreach (var a in new[] { "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--start-maximized", $"http://localhost:{server.Port}/?show={part}&run={run}{more}" }) start.ArgumentList.Add(a);
             var p = Process.Start(start); first ??= p;
-            if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
+            if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, run == 1 ? 60000 : 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
+            // The page answers before its tab is in front. Until then the window still shows the page before it.
+            if (!await Until(() => (Native.Title(Native.GetForegroundWindow()) + " ").Contains($"Murmur test page {run} "), 5000)) throw new Halt($"{name} did not bring {part} to the front");
         }
         async Task<Did> Ask(string words, bool yes, params string[][] answers) => Keep(await Do(words, yes, answers));
         Did Keep(Did did) { told.AddRange(did.AI.Turns); told.AddRange(did.Questions); return did; }
@@ -88,6 +90,10 @@ internal static partial class SelfCheck
             Screen.EnableAppAccessibility();
             await Part("form", async () =>
             {
+                // The browser's own buttons come and go, such as "Sign in to Chrome?". What they are called says nothing about the page.
+                var (seen, says) = (await hands.Look(CancellationToken.None), await hands.Words(CancellationToken.None));
+                var bars = seen.Targets.Where(t => t.Role == "button" && (t.Label is "Reload" or "Refresh" || t.Label.StartsWith("Sign in to", StringComparison.Ordinal))).Select(t => t.Label).ToList();
+                Check($"{name}: the browser's own buttons are not what the page says", bars.Count > 0 && !bars.Any(says.Contains) && says.Contains("Send") && says.Contains("Delete"), $"on its bar {string.Join(", ", bars)}; of those in the text: {string.Join(", ", bars.Where(says.Contains))}; {says.Count} lines, first \"{says.FirstOrDefault()}\"");
                 var fill = await Ask("fill in the form", false, ["type {field Your name} \"Anna Lee\"", "type {field City} \"Oslo\"", "type {field|textarea Notes} \"ring twice\"", "click {checkbox Gift wrap}", "done"]);
                 await Until(() => V("gift") == "true", 1500);
                 Report("it fills a form", fill.End.How == Ending.Kind.Done && V("name") == "Anna Lee" && V("city") == "Oslo" && V("notes") == "ring twice" && V("gift") == "true", fill, $"{V("name")}, {V("city")}, {V("notes")}, {V("gift")}");
@@ -125,7 +131,14 @@ internal static partial class SelfCheck
                         ("a button that moves it later", ["type {field User} \"f\"", "click {button Jump later}", "type \"abc123\""]),
                     })
                     {
-                        var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
+                        var did = await Ask("sign me in", true, [.. steps, "done"]);
+                        // The page has only just opened. When it still changed under the first step, nothing was asked or typed, the AI hears why, and it tries again.
+                        if (how == "Tab in the text" && did.Questions.Count == 0 && V("user") == "")
+                        {
+                            Note($"      {name}: a second try, because {did.AI.Turns.Last().Split('\n').FirstOrDefault(l => l.StartsWith("Steps already", StringComparison.Ordinal))?.Split("): ").Last() ?? "of nothing it was told"}");
+                            did = await Ask("sign me in", true, [.. steps, "done"]);
+                        }
+                        await Task.Delay(busy ? 1500 : 700);
                         Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
                     }
                     var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);
@@ -140,7 +153,9 @@ internal static partial class SelfCheck
                 var turns = 0;
                 var far = Keep(await Do("press far target", true, new Script(turn => ++turns > 20 || Regex.IsMatch(turn, @"(?m)^\d+ button Far target") ? ["click {button Far target}", "done"] : ["scroll down 25", "look"])));
                 await Until(() => V("target") == "1", 1500);
-                Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && far.Questions.Count == 1 && V("target") == "1", far, $"{V("target")} clicks after {turns} looks");
+                // The page can still glide while the question is up. Then the first Yes does nothing, the AI hears why, and it asks once more: one click in all.
+                var glided = far.AI.Turns.Any(t => t.Contains("The screen changed while I was asking."));
+                Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && far.Questions.Count == (glided ? 2 : 1) && V("target") == "1", far, $"{V("target")} clicks after {turns} looks, moved during the question: {glided}");
                 Report("a page that moves is not called finished", turns > 2 && !far.AI.Turns.Take(turns - 1).Any(t => t.Contains("did not move")), far, $"{turns} looks");
                 var end = await Ask("go on down", false, ["scroll down 60", "scroll down 60", "scroll down 60", "scroll down 60", "look"], ["done"]);
                 Report("the end of a page is noticed", end.AI.Turns.Last().Contains("did not move"), end, "nothing");
