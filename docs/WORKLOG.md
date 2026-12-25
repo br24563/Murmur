@@ -35,7 +35,7 @@ Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Resul
 | 6 | Speed and first use | done, pull request 10 | |
 | 6b | A new File Explorer window can briefly show another folder's entries | in progress, work/first-look | WinHands.cs, Screen.cs, Front.cs, Apps.cs, SelfCheck.Speed.cs, WindowsRules.cs |
 | 7 | Packaging | done, pull request 12 | |
-| - | New speech files | ready, draft pull request 7, WAITS FOR THE OWNER'S YES | SpeechModels.cs |
+| - | New speech files | accepted by the owner | |
 
 Sub-sessions report to the lead session. If the lead changes, the new lead reads the open pull requests and branches `work/*` and goes on from there.
 
@@ -54,7 +54,7 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 ## Known faults and limits
 - A request right after a folder opens can start with another folder's list (run 51735987973). Workstream 6b.
 - "Check keys, microphone and bar" hung once on main right after a screen change (run 51734410660). Not known yet whether Murmur can freeze there. Workstream 4b.
-- New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. It is the same model in two files instead of one: 1,234 fingerprint lines equal, compared by workstream 4 and again by the lead. The owner has been asked whether to accept the new fingerprints. Any edit of SpeechModels.cs drops the model cache of the check.
+- Speech model: on 2026-12-25 the source stored the same model in two files instead of one, which stopped new installs. The owner accepted the new files that day. Murmur now pins each unpacked file, so a repack no longer matters, but another split or a new model would stop new installs again. A lasting fix is a copy in this project's own releases: needs the owner's yes. Any edit of SpeechModels.cs drops the model cache of the check.
 - Links in languages that no list knows ("Köp nu") and unknown names on tabs, rows, checkboxes and radios do not ask.
 - If a page itself moves the cursor into a password field during typing, up to 4 letters in browsers and 8 elsewhere can land, more if the field appears after typing began.
 

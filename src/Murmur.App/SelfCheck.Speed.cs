@@ -96,6 +96,7 @@ internal static partial class SelfCheck
     private static async Task Speed()
     {
         await FirstLook();
+        await ManyFolders();
         Note($"      recording tail, from its constants: {Mic.ShortestTailMs} to {Mic.TailMs} ms, then the last buffer. There is no microphone here");
         if (Environment.GetEnvironmentVariable("MURMUR_CHECK_SPEECH") is { Length: > 0 } wav && SpeechSetup.Ready)
         {
@@ -163,7 +164,9 @@ internal static partial class SelfCheck
             var places = new[] { small, big, empty, small, big, small, big, small, big, "shell:MyComputerFolder", "shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}", "shell:Downloads" };
             foreach (var place in places)
             {
+                var asked = Stopwatch.GetTimestamp();
                 await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
+                if (seen.Count == 0) Note($"      the first folder of all took {Ms(asked, Stopwatch.GetTimestamp()):0} ms to open");
                 var c = Stopwatch.GetTimestamp(); var steps = new List<string>(); var last = ""; var had = false; var mine = place.StartsWith(home);
                 while (Ms(c, Stopwatch.GetTimestamp()) < (mine && place != empty ? 6000 : 2000) && !(had && mine))
                 {
@@ -194,6 +197,119 @@ internal static partial class SelfCheck
             Check("File Explorer: the first look has the files", without == 0, $"{without} of 6 without; {string.Join(", ", times)}");
         }
         finally { try { Directory.Delete(home, true); } catch (IOException e) { Note("the first look folder stayed: " + e.Message); } }
+    }
+
+    /// <summary>
+    /// Opens many folders the ways an owner does, and compares the first look with what the folder holds. Windows that opened before stay in between, so handles come back
+    /// and File Explorer has old places to show. Prints every opening: the job log may be all there is to read.
+    /// </summary>
+    private static async Task ManyFolders()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "Murmur many folders");
+        if (Directory.Exists(home)) { Skip("File Explorer: many folders", $"{home} is there already"); return; }
+        var (small, big, empty) = (Path.Combine(home, "small"), Path.Combine(home, "big"), Path.Combine(home, "empty"));
+        foreach (var f in new[] { small, big, empty }) Directory.CreateDirectory(f);
+        foreach (var n in new[] { "apple", "banana", "cherry" }) File.WriteAllText(Path.Combine(small, n + ".txt"), n);
+        for (var n = 0; n < 3000; n++) File.WriteAllText(Path.Combine(big, $"file {n:0000}.txt"), "");
+        static string Rows(Sight s) { var r = s.Targets.Where(t => t.Role is "listitem" or "row").Select(t => t.Label).ToList(); return $"{r.Count} rows {string.Join("/", r.Take(2).Select(l => Native.Prefix(l, 12)))}"; }
+        bool Right(string place, Sight s)
+        {
+            var rows = s.Targets.Where(t => t.Role is "listitem" or "row").Select(t => t.Label).ToList();
+            return place == empty ? rows.Count == 0 && s.Targets.Any(t => t.Role == "field") : rows.Count > 0 && rows.All(l => l.StartsWith("file ") == (place == big)) && (place == big || rows.Any(l => l.StartsWith("apple")));
+        }
+        var known = new HashSet<nint>(); var mine = new HashSet<nint>(); var (all, wrong, reused) = (0, 0, 0); var times = new List<double>(); var opens = new List<double>(); var again = new List<double>(); var lines = new List<string>();
+        var ways = new[] { "closed", "closed", "beside", "owner", "closed", "beside", "owner" };
+        var places = new[] { small, big, small, empty, big, "shell:Downloads", small, big, empty, "shell:MyComputerFolder" };
+        var began = Stopwatch.StartNew();
+        try
+        {
+            for (var n = 0; n < 48 && began.ElapsedMilliseconds < 90_000; n++)
+            {
+                // First plain ones, one window at a time, then with others left open.
+                var (way, place) = (n < 12 ? "closed" : ways[n % ways.Length], n < 12 ? new[] { small, big, empty, small, big }[n % 5] : places[n % places.Length]);
+                if (way == "closed" || mine.Count > 3) while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+                var before = Native.GetForegroundWindow();
+                var there = OpenFolders(); using var watch = new Watch();
+                // The owner's own double click does not wait for the window. He speaks once he sees it.
+                if (way == "owner") { Apps.Shell(place); await Until(() => Front.Current() is { } f && !there.ContainsKey(f.Hwnd), 1500); }
+                else await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
+                var took = watch.Ms; var opened = Native.GetForegroundWindow(); var title = Native.Title(opened);
+                var c = Stopwatch.GetTimestamp();
+                var sight = await hands.Look(CancellationToken.None);
+                var ms = Ms(c, Stopwatch.GetTimestamp());
+                var after = Native.GetForegroundWindow(); var old = !known.Add(after); mine.Add(after);
+                var seen = watch.End();
+                var line = $"{n} {way} (open {took:0} ms) {Path.GetFileName(place)}: {ms:0} ms, {Rows(sight)}, window {opened:x}{(after == opened ? "" : $" then {after:x}")}{(opened == before ? " SAME AS BEFORE" : "")}{(old ? " known" : "")}{(there.ContainsKey(after) ? " WAS THERE" : "")}, title \"{title}\" then \"{Native.Title(after)}\", address {Address(after)}";
+                var ok = true;
+                // A folder the owner opened a second time stays behind the window in front. Then he sees that one, and so must the look.
+                if (way == "owner" && there.ContainsKey(after)) place = home + "\\" + there[after];
+                if (place.StartsWith(home) && Directory.Exists(place)) ok = Right(place, sight);
+                else { await Task.Delay(700); var late = await hands.Look(CancellationToken.None); ok = Rows(late) == Rows(sight); if (!ok) line += $", LATER {Rows(late)}"; }
+                all++; if (old) reused++; if (ok) times.Add(ms); else wrong++; if (way != "owner") (there.ContainsKey(after) ? again : opens).Add(took);
+                if (!ok) line += $"\n         before {before:x} of {string.Join(", ", there.Select(p => $"{p.Key:x} {p.Value}"))}\n         in front: {seen}";
+                if (!ok)
+                {
+                    var last = "";
+                    for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < 1200;)
+                    {
+                        var look = await hands.Look(CancellationToken.None); var text = $"{Rows(look)} \"{Native.Title(Native.GetForegroundWindow())}\"";
+                        if (text != last) line += $"; +{w.ElapsedMilliseconds} {text}"; last = text;
+                    }
+                }
+                if (!ok) line += $"\n         at the end {Native.GetForegroundWindow():x} in front of {string.Join(", ", OpenFolders().Select(p => $"{p.Key:x} {p.Value}"))}";
+                lines.Add((ok ? "      " : "      WRONG ") + line);
+            }
+            Check("File Explorer: the first look shows the folder that was opened", wrong == 0 && all > 0, $"{wrong} of {all} wrong, {reused} in a window handle seen before, the look {Spread(times)} ms, opening {Spread(opens)} ms, opening one that was open {Spread(again)} ms, {began.ElapsedMilliseconds / 1000} s in all");
+            foreach (var l in lines) Note(l);
+            // A window that is minimized, and a folder in a tab that is not the one in front.
+            while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+            foreach (var way in new[] { "minimized", "in another tab", "minimized", "in another tab" })
+            {
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", small, null)), CancellationToken.None);
+                await hands.Look(CancellationToken.None); mine.Add(Native.GetForegroundWindow());
+                Input.Keys(way == "minimized" ? ["win", "down"] : ["ctrl", "t"], CancellationToken.None); await Task.Delay(1200);
+                var was = $"{Native.Title(Native.GetForegroundWindow())}, {Address(mine.Last())}";
+                var c = Stopwatch.GetTimestamp();
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", small, null)), CancellationToken.None);
+                var took = Ms(c, Stopwatch.GetTimestamp()); var sight = await hands.Look(CancellationToken.None); mine.Add(Native.GetForegroundWindow());
+                Check($"File Explorer: a folder that is {way}", Right(small, sight), $"from \"{was}\", open {took:0} ms, {Rows(sight)}, \"{Native.Title(Native.GetForegroundWindow())}\"");
+                while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+            }
+        }
+        finally
+        {
+            while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+            try { Directory.Delete(home, true); } catch (IOException e) { Note("the many folders stayed: " + e.Message); }
+        }
+    }
+
+    /// <summary>Every visible File Explorer window with its title, the top one first.</summary>
+    private static Dictionary<nint, string> OpenFolders()
+    {
+        var all = new Dictionary<nint, string>();
+        Native.EnumWindows((h, _) => { if (Native.ClassName(h) == "CabinetWClass" && Native.IsWindowVisible(h)) all[h] = Native.Title(h).Replace(" - File Explorer", "") + (Native.Cloaked(h) ? " cloaked" : ""); return true; }, 0);
+        return all;
+    }
+
+    /// <summary>Writes down each change of the window in front.</summary>
+    private sealed class Watch : IDisposable
+    {
+        private readonly Stopwatch clock = Stopwatch.StartNew(); private readonly List<string> seen = []; private volatile bool over; private readonly Thread thread;
+        public double Ms => clock.Elapsed.TotalMilliseconds;
+        public Watch() { thread = new(() => { var last = ""; while (!over) { var h = Native.GetForegroundWindow(); var now = $"{h:x} {Native.ClassName(h)} {Native.Title(h)}"; if (now != last) seen.Add($"{clock.ElapsedMilliseconds} {now}"); last = now; Thread.Sleep(5); } }) { IsBackground = true }; thread.Start(); }
+        public string End() { over = true; thread.Join(); return string.Join("; ", seen); }
+        public void Dispose() => over = true;
+    }
+
+    /// <summary>What File Explorer itself says is open in this window, one for each tab.</summary>
+    private static string Address(nint window)
+    {
+        var all = new List<string>();
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+        for (var n = (int)shell.Windows().Count - 1; n >= 0; n--)
+            try { dynamic w = shell.Windows().Item(n); if ((nint)(long)w.HWND == window) all.Add(((string)w.LocationURL).Split('/')[^1] + "|" + (string)w.LocationName); }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { all.Add(e.GetType().Name); }
+        return all.Count == 0 ? "none" : string.Join(" + ", all);
     }
 
     private static bool Loaded(Shot shot) => shot.HasPage;

@@ -1,93 +1,75 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Murmur.Core;
 
+/// <summary>One file that must be there after an install, exactly as it was looked at.</summary>
+public sealed record SpeechFile(string Name, long Size, string Sha256);
+
+/// <summary>An earlier Murmur's install that is still good: the mark it left and the files it has.</summary>
+public sealed record EarlierSpeech(string Mark, IReadOnlyList<string> Files);
+
 /// <summary>
-/// One downloadable speech model. <see cref="Size"/> and <see cref="Sha256"/> describe the download itself (the archive
-/// for Parakeet), as published by its source. <see cref="Files"/> are what must exist after install.
+/// One downloadable speech model: an archive with one folder in it. Not the archive is pinned but every file taken out of it, so
+/// the source may pack the same files anew. <see cref="Size"/> is about what is downloaded, to show and to set a limit.
 /// </summary>
-public sealed record SpeechModel(string Id, string Url, long Size, string Sha256, bool Archive, string Folder, IReadOnlyList<string> Files)
+public sealed record SpeechModel(string Id, string Url, long Size, string Folder, IReadOnlyList<SpeechFile> Files, IReadOnlyList<EarlierSpeech> Earlier)
 {
     public string SizeText => $"{Size / 1_000_000} MB";
+
+    /// <summary>Changes when any pinned file does. It names the download, and marks a finished install.</summary>
+    public string Mark { get; } = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(Files.Select(f => $"{f.Name} {f.Size} {f.Sha256}\n")))));
 }
 
-/// <summary>The pinned models and the rules for installing them. No file or network calls, so they are tested anywhere.</summary>
+/// <summary>The pinned model and the rules for installing it. No file or network calls, so they are tested anywhere.</summary>
 public static class SpeechModels
 {
-    public const string Replaced = "The speech download was replaced at its source since this Murmur was made, so I did not use it. Get the newest Murmur and try again.";
+    public const string Replaced = "The speech model was replaced at its source since this Murmur was made, so I did not use it. Get the newest Murmur and try again.";
 
     /// <summary>
     /// NVIDIA Parakeet TDT 0.6B v2 (English), the official sherpa-onnx int8 export. Release "asr-models" of k2-fsa/sherpa-onnx.
-    /// Size and SHA-256 were read from the file on 2026-12-24. The project replaces this file under the same name now and then,
-    /// so a new one needs a look, a new pin here and a new Murmur.
+    /// The files were read on 2026-12-25. The encoder is in two files since that day; its weights and operations are the ones
+    /// from before, compared piece by piece, so an earlier install stays good.
     /// </summary>
     public static readonly SpeechModel Parakeet = new(
         "parakeet-tdt-0.6b-v2-int8",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
-        482_499_464, "a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc", true,
-        "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-        new[] { "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt" });
+        482_424_266, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+        [
+            new("encoder.int8.onnx", 42_502_569, "742e2e690c0e3c4196a7563c78152828e6c11a8c91f8c9152844ea8541355837"),
+            new("encoder.int8.weights", 609_820_416, "b6678f0e972a038eb45f0f891c3a6be4a810131570e1d4b4702112a7b5aacfbb"),
+            new("decoder.int8.onnx", 7_257_753, "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41"),
+            new("joiner.int8.onnx", 1_739_080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428"),
+            new("tokens.txt", 9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
+        ],
+        [new("a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc", ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"])]);
 
-    /// <summary>The written mark that an archive model was unpacked in full. It holds the archive's SHA-256.</summary>
+    /// <summary>Written last, so a half-unpacked folder never counts. It holds <see cref="SpeechModel.Mark"/>.</summary>
     public const string Marker = "installed.txt";
 
-    /// <summary>The folder (relative to the models folder) that holds an installed model's files.</summary>
-    public static string Home(SpeechModel m) => m.Archive ? m.Id : "";
+    /// <summary>Every file is there in its pinned size and the mark is right, or it is a whole install of an earlier Murmur.</summary>
+    /// <param name="sizeOf">Size of a file in the model's folder, or null when missing.</param>
+    /// <param name="mark">What the marker says, or null.</param>
+    public static bool Installed(SpeechModel m, Func<string, long?> sizeOf, string? mark) =>
+        mark?.Trim() is { } was && (was == m.Mark ? m.Files.All(f => sizeOf(f.Name) == f.Size) : m.Earlier.Any(e => e.Mark == was && e.Files.All(f => sizeOf(f) > 0)));
 
     /// <summary>
-    /// Installed: every file is there and not empty; a single-file model has exactly its published size; an archive model
-    /// also has its marker with the right hash, so a half-unpacked folder never counts.
-    /// </summary>
-    /// <param name="sizeOf">File size by path relative to the models folder, or null when missing.</param>
-    /// <param name="read">Text of a small file by relative path, or null.</param>
-    public static bool Installed(SpeechModel m, Func<string, long?> sizeOf, Func<string, string?> read)
-    {
-        foreach (var f in m.Files)
-        {
-            var size = sizeOf(Path.Combine(Home(m), f));
-            if (size is not > 0) return false;
-            if (!m.Archive && size != m.Size) return false;
-        }
-        return !m.Archive || read(Path.Combine(Home(m), Marker))?.Trim() == m.Sha256;
-    }
-
-    /// <summary>Where a download goes on: the bytes already in the .part file, or 0 to start over.</summary>
-    public static long ResumeFrom(long partLength, long expected) => partLength > 0 && partLength <= expected ? partLength : 0;
-
-    public enum Next { Append, Restart, Complete, Fail }
-
-    /// <summary>
-    /// What to do with the answer to a ranged request. 206 from the asked byte: append. 200: the server sent the whole
-    /// file, so start over. 416 with a full .part: it is all there. Anything else fails.
-    /// </summary>
-    public static Next AfterRange(int status, long askedFrom, long? rangeStart, long partLength, long expected) => status switch
-    {
-        206 when rangeStart == askedFrom => Next.Append,
-        206 => Next.Restart,
-        200 => Next.Restart,
-        416 when partLength == expected => Next.Complete,
-        416 => Next.Restart,
-        _ => Next.Fail,
-    };
-
-    /// <summary>Null when the download is whole and right, else the reason for the owner.</summary>
-    public static string? Check(SpeechModel m, long size, string sha256Hex) =>
-        size != m.Size ? $"The speech model download has the wrong size ({size} of {m.Size} bytes). Try again."
-        : !string.Equals(sha256Hex, m.Sha256, StringComparison.OrdinalIgnoreCase) ? Replaced
-        : null;
-
-    /// <summary>
-    /// The file name to unpack an archive entry to, or null to skip it. Only the expected files inside the expected top
+    /// The pinned file to unpack an archive entry to, or null to skip it. Only the expected files inside the expected top
     /// folder count, so an entry can never write outside the model folder ("../", absolute paths, extra files).
     /// </summary>
-    public static string? Entry(SpeechModel m, string name)
+    public static SpeechFile? Entry(SpeechModel m, string name)
     {
         var n = name.Replace('\\', '/');
         if (n.StartsWith("./", StringComparison.Ordinal)) n = n[2..];
         var parts = n.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2 || parts[0] != m.Folder) return null;
-        return m.Files.Contains(parts[1]) ? parts[1] : null;
+        return parts.Length == 2 && parts[0] == m.Folder ? m.Files.FirstOrDefault(f => f.Name == parts[1]) : null;
     }
 
-    /// <summary>Free space needed: the download, plus the unpacked files for an archive (about 1.35 times the archive here).</summary>
-    public static long SpaceNeeded(SpeechModel m) => m.Archive ? m.Size + m.Size * 135 / 100 : m.Size;
+    /// <summary>The most a repacked archive may have to download.</summary>
+    public static long MostDownload(SpeechModel m) => m.Size * 3 / 2;
+    /// <summary>The most it may hold once unpacked, with what Murmur skips. More is not this model.</summary>
+    public static long MostUnpacked(SpeechModel m) => Unpacked(m) * 11 / 10 + 50_000_000;
+    private static long Unpacked(SpeechModel m) => m.Files.Sum(f => f.Size);
+    public static long SpaceNeeded(SpeechModel m) => m.Size + Unpacked(m);
 }

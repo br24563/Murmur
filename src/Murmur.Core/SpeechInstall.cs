@@ -5,14 +5,14 @@ using System.Security.Cryptography;
 
 namespace Murmur.Core;
 
-public enum SpeechStage { Downloading, Checking, Unpacking, Loading, Ready, Failed }
+public enum SpeechStage { Downloading, Unpacking, Loading, Ready, Failed }
 
 /// <summary>Where an install is. <see cref="Fraction"/> is 0 to 1 within the stage; bytes are for downloads.</summary>
 public sealed record SpeechProgress(SpeechStage Stage, double Fraction, long Done = 0, long Total = 0);
 
 /// <summary>
-/// Puts one speech model in a folder. Downloads resume (HTTP Range on a .part file), are checked against the pinned size and
-/// SHA-256, and are unpacked there. Whatever stops it half way, the model only counts as installed when all of it is there.
+/// Puts one speech model in a folder. Downloads resume (HTTP Range on a .part file). Every file is checked against its pinned
+/// size and SHA-256 while it is unpacked in a temporary folder, and only a whole and right set is moved into place.
 /// </summary>
 /// <param name="unzip">Opens the archive's compression. The app gives bzip2.</param>
 /// <param name="free">Free bytes on the folder's disk, or null when unknown.</param>
@@ -21,27 +21,38 @@ public sealed class SpeechInstall(SpeechModel m, string folder, HttpClient http,
     /// <summary>How long a server may be silent.</summary>
     internal TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(60);
 
-    public bool Installed => SpeechModels.Installed(m,
-        rel => { var f = new FileInfo(Path.Combine(folder, rel)); return f.Exists ? f.Length : null; },
-        rel => { try { var p = Path.Combine(folder, rel); return File.Exists(p) ? File.ReadAllText(p) : null; } catch (IOException) { return null; } });
+    private string Home => Path.Combine(folder, m.Id);
 
-    /// <summary>Downloads, checks and unpacks. Stopping it keeps the .part file, so the next run goes on from there.</summary>
+    public bool Installed
+    {
+        get
+        {
+            string? mark = null;
+            try { var p = Path.Combine(Home, SpeechModels.Marker); if (File.Exists(p)) mark = File.ReadAllText(p); } catch (IOException) { }
+            return SpeechModels.Installed(m, n => { var f = new FileInfo(Path.Combine(Home, n)); return f.Exists ? f.Length : null; }, mark);
+        }
+    }
+
+    /// <summary>Downloads, unpacks and checks. Stopping it keeps the .part file, so the next run goes on from there.</summary>
     public async Task Run(CancellationToken token)
     {
         Directory.CreateDirectory(folder);
-        // The fingerprint is in the name, so a newer Murmur never goes on with the download of an older one.
-        var name = $"{m.Id}-{m.Sha256[..8]}.tar.bz2";
+        // The mark is in the name, so a newer Murmur never goes on with the download of an older one.
+        var name = $"{m.Id}-{m.Mark[..8]}.tar.bz2";
         foreach (var old in Directory.GetFiles(folder, m.Id + "*.tar.bz2*")) if (!Path.GetFileName(old).StartsWith(name, StringComparison.Ordinal)) File.Delete(old);
+        // It has this name only when all of it came. Then an unpack that stopped needs no new download.
         var download = Path.Combine(folder, name);
-        var part = download + ".part";
-        var have = File.Exists(part) ? new FileInfo(part).Length : 0;
-        if (!File.Exists(download)) CheckSpace(have);
-        if (!File.Exists(download) || new FileInfo(download).Length != m.Size)
+        if (!File.Exists(download))
+        {
+            var part = download + ".part";
+            CheckSpace(File.Exists(part) ? new FileInfo(part).Length : 0);
             await Download(part, token);
-        else File.Move(download, part, true);   // A finished archive whose unpack stopped: check it again first.
-        await Check(part, token);
-        File.Move(part, download, true);
-        Unpack(download, token);
+            File.Move(part, download, true);
+            File.Delete(Tag(part));
+        }
+        try { Unpack(download, token); }
+        // Not this model, or damaged on the way: the next try starts clean. A stop or a full disk says nothing against it.
+        catch (Exception e) when (e is EndOfStreamException or not (OperationCanceledException or IOException or UnauthorizedAccessException)) { File.Delete(download); throw; }
         File.Delete(download);
     }
 
@@ -61,52 +72,60 @@ public sealed class SpeechInstall(SpeechModel m, string folder, HttpClient http,
         if (free() < need) throw new Halt($"Not enough free disk space for the speech model. It needs about {need / 1_000_000} MB on {Path.GetPathRoot(Path.GetFullPath(folder))}. Make room and try again.");
     }
 
-    /// <summary>Downloads to the .part file, going on from its end when the server allows it.</summary>
+    /// <summary>Which version of the file at the source a .part file belongs to.</summary>
+    private static string Tag(string part) => part + ".tag";
+
+    /// <summary>Downloads to the .part file, going on from its end when the source still has the same file.</summary>
     private async Task Download(string part, CancellationToken token)
     {
-        var have = SpeechModels.ResumeFrom(File.Exists(part) ? new FileInfo(part).Length : 0, m.Size);
-        if (have == m.Size) return;
+        var tag = File.Exists(part) && File.Exists(Tag(part)) ? File.ReadAllText(Tag(part)) : "";
+        var have = tag.Length > 0 ? new FileInfo(part).Length : 0;
+        if (have > 0 && !await Fetch(part, have, tag, token)) have = 0;
+        if (have == 0) await Fetch(part, 0, "", token);
+    }
+
+    /// <summary>False when the source cannot go on from there.</summary>
+    private async Task<bool> Fetch(string part, long have, string tag, CancellationToken token)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, m.Url);
         if (have > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
         using var response = await Patiently(t => http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, t), token);
+        var (status, content) = (response.StatusCode, response.Content.Headers);
         // A sign-in page of a hotel or a company answers in place of the real server. Keep what came before.
-        if (response.Content.Headers.ContentType?.MediaType == "text/html") throw new Halt("This network sent a web page instead of the speech model. If it wants you to sign in to use the internet, do that in a browser and try again.");
-        var next = have == 0
-            ? response.StatusCode == HttpStatusCode.OK ? SpeechModels.Next.Restart : SpeechModels.Next.Fail
-            : SpeechModels.AfterRange((int)response.StatusCode, have, response.Content.Headers.ContentRange?.From, have, m.Size);
-        switch (next)
+        if (content.ContentType?.MediaType == "text/html") throw new Halt("This network sent a web page instead of the speech model. If it wants you to sign in to use the internet, do that in a browser and try again.");
+        var now = response.Headers.ETag?.ToString() ?? "";
+        long? total;
+        if (status == HttpStatusCode.RequestedRangeNotSatisfiable && have > 0) return content.ContentRange?.Length == have && now == tag;
+        if (status == HttpStatusCode.PartialContent && have > 0)
         {
-            case SpeechModels.Next.Complete: return;
-            case SpeechModels.Next.Fail: throw new Halt($"The speech model cannot be downloaded right now (error {(int)response.StatusCode} from its source). Try again later.");
-            case SpeechModels.Next.Restart: have = 0; break;
+            if (now != tag || content.ContentRange?.From != have) return false;
+            total = content.ContentRange.Length;
         }
-        // Another size than expected means another file. Say so now, not after the whole download.
-        if (response.Content.Headers.ContentLength is { } length && have + length != m.Size)
-        {
-            File.Delete(part);
-            throw new Halt(SpeechModels.Replaced);
-        }
-        await using var output = new FileStream(part, have == 0 ? FileMode.Create : FileMode.Append, FileAccess.Write, FileShare.None, 1 << 20, true);
+        else if (status == HttpStatusCode.OK) { have = 0; total = content.ContentLength; }
+        else throw new Halt($"The speech model cannot be downloaded right now (error {(int)status} from its source). Try again later.");
+        if (total is not { } all) throw new HttpRequestException("The source does not say how long the speech model is.");
+        if (all > SpeechModels.MostDownload(m)) throw new Halt(SpeechModels.Replaced);
+        if (have == 0) { File.Delete(part); File.WriteAllText(Tag(part), now); }
+
+        await using var output = new FileStream(part, FileMode.Append, FileAccess.Write, FileShare.None, 1 << 20, true);
         await using var input = await response.Content.ReadAsStreamAsync(token);
         var buffer = new byte[1 << 20];
         long got = have, lastShown = -1;
-        while (true)
+        while (got < all)
         {
             int read;
-            try { read = await Patiently(t => input.ReadAsync(buffer, t).AsTask(), token); }
+            try { read = await Patiently(t => input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, all - got)), t).AsTask(), token); }
             catch (IOException e) { throw new HttpRequestException("The speech model download was cut off.", e); }
-            if (read == 0) break;
+            if (read == 0) throw new HttpRequestException("The speech model download ended early.");
             await output.WriteAsync(buffer.AsMemory(0, read), token);
             got += read;
-            if (got > m.Size) throw new Halt(SpeechModels.Replaced);
-            if (got - lastShown >= m.Size / 400 || got == m.Size)
+            if (got - lastShown >= all / 400 || got == all)
             {
                 lastShown = got;
-                report(new SpeechProgress(SpeechStage.Downloading, (double)got / m.Size, got, m.Size));
+                report(new SpeechProgress(SpeechStage.Downloading, (double)got / all, got, all));
             }
         }
-        // Without this the check would call it wrong and throw away all that came.
-        if (got < m.Size) throw new HttpRequestException("The speech model download ended early.");
+        return true;
     }
 
     /// <summary>A silent server fails after a minute instead of hanging. The .part file keeps what came.</summary>
@@ -118,62 +137,55 @@ public sealed class SpeechInstall(SpeechModel m, string folder, HttpClient http,
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new HttpRequestException("The speech model download stalled."); }
     }
 
-    /// <summary>Size and SHA-256 of the whole file against the pinned values. A bad file is deleted, so the next try starts clean.</summary>
-    private async Task Check(string part, CancellationToken token)
+    /// <summary>Reads on only as long as the archive is not larger than this model can be.</summary>
+    private sealed class Limited(Stream from, long most) : Stream
     {
-        report(new SpeechProgress(SpeechStage.Checking, 0));
-        string hex; long size;
-        await using (var input = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, true))
-        {
-            size = input.Length;
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[1 << 20];
-            long done = 0; int read, n = 0;
-            while ((read = await input.ReadAsync(buffer, token)) > 0)
-            {
-                sha.AppendData(buffer, 0, read);
-                done += read;
-                if (++n % 32 == 0) report(new SpeechProgress(SpeechStage.Checking, (double)done / Math.Max(1, size)));
-            }
-            hex = Convert.ToHexString(sha.GetHashAndReset());
-        }
-        if (SpeechModels.Check(m, size, hex) is { } why)
-        {
-            File.Delete(part);
-            throw new Halt(why);
-        }
+        private long left = most;
+        public override int Read(Span<byte> to) { var n = from.Read(to); return (left -= n) < 0 ? throw new Halt(SpeechModels.Replaced) : n; }
+        public override int Read(byte[] to, int at, int count) => Read(to.AsSpan(at, count));
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>
-    /// Unpacks only the expected files of the archive into a temporary folder, then moves the folder into place and
-    /// writes the marker last. .NET reads tar itself.
+    /// Unpacks the pinned files into a temporary folder and checks each one on the way. Only when all are there and right does
+    /// the folder move into place, and the mark is written last.
     /// </summary>
     private void Unpack(string archive, CancellationToken token)
     {
-        var final = Path.Combine(folder, SpeechModels.Home(m));
-        var temp = final + ".unpack";
+        var temp = Home + ".unpack";
         if (Directory.Exists(temp)) Directory.Delete(temp, true);
         Directory.CreateDirectory(temp);
         try
         {
             using (var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
-            using (var bz = unzip(file))
-            using (var tar = new TarReader(bz))
+            using (var zip = unzip(file))
+            using (var tar = new TarReader(new Limited(zip, SpeechModels.MostUnpacked(m))))
             {
-                var written = new HashSet<string>();
+                var right = new HashSet<string>();
                 var buffer = new byte[1 << 20];
                 var shown = -1;
-                while (tar.GetNextEntry() is { } entry)
+                while (right.Count < m.Files.Count && tar.GetNextEntry() is { } entry)
                 {
                     token.ThrowIfCancellationRequested();
                     if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) || entry.DataStream is null) continue;
-                    if (SpeechModels.Entry(m, entry.Name) is not { } name) continue;
-                    using (var output = File.Create(Path.Combine(temp, name)))
+                    if (SpeechModels.Entry(m, entry.Name) is not { } want) continue;
+                    if (entry.Length != want.Size) throw new Halt(SpeechModels.Replaced);
+                    using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    using (var output = File.Create(Path.Combine(temp, want.Name)))
                     {
                         int read;
                         while ((read = entry.DataStream.Read(buffer, 0, buffer.Length)) > 0)
                         {
                             token.ThrowIfCancellationRequested();
+                            sha.AppendData(buffer, 0, read);
                             output.Write(buffer, 0, read);
                             var pct = (int)(100 * file.Position / Math.Max(1, file.Length));
                             if (pct != shown) { shown = pct; report(new SpeechProgress(SpeechStage.Unpacking, pct / 100.0)); }
@@ -181,13 +193,14 @@ public sealed class SpeechInstall(SpeechModel m, string folder, HttpClient http,
                         // To the disk itself: after a power cut a file could be full of zeros, and such a model hears rubbish.
                         output.Flush(true);
                     }
-                    written.Add(name);
+                    if (Convert.ToHexStringLower(sha.GetHashAndReset()) != want.Sha256) throw new Halt(SpeechModels.Replaced);
+                    right.Add(want.Name);
                 }
-                if (m.Files.Any(f => !written.Contains(f))) throw new Halt("The speech model archive is missing files. Try again.");
+                if (right.Count < m.Files.Count) throw new Halt(SpeechModels.Replaced);
             }
-            if (Directory.Exists(final)) Directory.Delete(final, true);
-            Directory.Move(temp, final);
-            File.WriteAllText(Path.Combine(final, SpeechModels.Marker), m.Sha256);
+            if (Directory.Exists(Home)) Directory.Delete(Home, true);
+            Directory.Move(temp, Home);
+            File.WriteAllText(Path.Combine(Home, SpeechModels.Marker), m.Mark);
         }
         catch
         {

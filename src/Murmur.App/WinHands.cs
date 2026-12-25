@@ -45,21 +45,9 @@ internal sealed class WinHands : IHands, IDisposable
 
     public async Task<Sight> Look(CancellationToken token)
     {
-        var front = await InFront(token);
-        var shot = await Off(() => screen.Scan(front), token);
-        // A window that is still loading, or a browser that only now builds its list, shows almost nothing.
-        if (!awake.ContainsKey(front.Hwnd) && shot?.HasPage != true)
-        {
-            // File Explorer always runs, so the age of its program says nothing about the window.
-            var limit = shot?.Folder == true || Young(front.AppPid) ? 8000 : 3000;
-            var waited = Stopwatch.StartNew(); long? bars = null;
-            while (waited.ElapsedMilliseconds < limit && shot?.HasPage != true)
-            {
-                if (shot is not null && Loading.BarsOnly(shot.Folder, shot.Targets) && waited.ElapsedMilliseconds - (bars ??= waited.ElapsedMilliseconds) >= Loading.FilesMs) break;
-                await Task.Delay(200, token);
-                shot = await Off(() => screen.Scan(front), token);
-            }
-        }
+        var (front, shot) = await See(token);
+        // Another window came to the front during the look, such as a folder that is just opening: that one counts.
+        for (var n = 0; n < 3 && Front.Current() is { } now && now.Hwnd != front.Hwnd; n++) (front, shot) = await See(token);
         if (awake.Count > 500) awake.Clear();
         // Chrome's own dialogs come in the same window, and hide the page while they are open.
         var page = shot?.WebReady == true;
@@ -68,6 +56,27 @@ internal sealed class WinHands : IHands, IDisposable
         if (shot is null) return new(number, front.Name, front.Exe, []);
         shots[number] = shot; shots.Remove(number - 16);
         return new(number, front.Name, front.Exe, shot.Targets);
+    }
+
+    /// <summary>Reads the window in front, and waits for it when it is new and shows nothing yet. Ends early when another one comes to the front.</summary>
+    private async Task<(Front Front, Shot? Shot)> See(CancellationToken token)
+    {
+        var front = await InFront(token);
+        var shot = await Off(() => screen.Scan(front), token);
+        // A window that is still loading, or a browser that only now builds its list, shows almost nothing.
+        if (!awake.ContainsKey(front.Hwnd) && shot?.HasPage != true)
+        {
+            // File Explorer always runs, so the age of its program says nothing about the window.
+            var limit = shot?.Folder == true || Young(front.AppPid) ? 8000 : 3000;
+            var waited = Stopwatch.StartNew(); long? bars = null;
+            while (waited.ElapsedMilliseconds < limit && shot?.HasPage != true && (Front.Current() is not { } now || now.Hwnd == front.Hwnd))
+            {
+                if (shot is not null && Loading.BarsOnly(shot.Folder, shot.Targets) && waited.ElapsedMilliseconds - (bars ??= waited.ElapsedMilliseconds) >= Loading.FilesMs) break;
+                await Task.Delay(200, token);
+                shot = await Off(() => screen.Scan(front), token);
+            }
+        }
+        return (front, shot);
     }
 
     private static bool Young(int pid)
