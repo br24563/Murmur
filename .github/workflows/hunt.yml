@@ -1,0 +1,35 @@
+name: Hunt
+on: { push: { branches: ["work/throwaway-screen-change"] } }
+permissions: { contents: read }
+jobs:
+  hunt:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: full, n: 1 }
+          - { mode: full, n: 2 }
+          - { mode: full, n: 3 }
+          - { mode: full, n: 4 }
+          - { mode: full, n: 5 }
+          - { mode: first, n: 1 }
+          - { mode: first, n: 2 }
+          - { mode: first, n: 3 }
+          - { mode: loop, n: 1, cycles: 20 }
+          - { mode: loop, n: 2, cycles: 20 }
+          - { mode: nobar, n: 1 }
+          - { mode: nobar, n: 2 }
+          - { mode: nohook, n: 1 }
+          - { mode: nohook, n: 2 }
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env: { HUNT_MODE: "${{ matrix.mode }}", HUNT_CYCLES: "${{ matrix.cycles || 1 }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish src/Murmur.App -c Release -r win-x64 --self-contained true -o out/Murmur
+      - run: dotnet tool install -g dotnet-dump
+      - name: Hunt
+        shell: pwsh
+        run: ./hunt.ps1

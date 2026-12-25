@@ -192,10 +192,10 @@ internal static class DeviceCheck
         else
         {
             other.Fields = 0x80000 | 0x100000;
-            var changed = ChangeDisplaySettingsW(ref other, 0); await Task.Delay(1500);
-            var work = WorkArea(0); var at = Rect(new System.Windows.Interop.WindowInteropHelper(bar).Handle);
+            Hunt.Line("before change"); var changed = ChangeDisplaySettingsW(ref other, 0); Hunt.Line("after change"); await Task.Delay(1500);
+            Hunt.Line("waited"); var work = WorkArea(0); Hunt.Line("work area"); var at = Rect(new System.Windows.Interop.WindowInteropHelper(bar).Handle); Hunt.Line("rect");
             check("the bar follows when the screen changes", changed == 0 && at.Bottom == work.Bottom && at.Right - at.Left == work.Right - work.Left, $"changed to {other.Width}x{other.Height} ({changed}), work area ends at {work.Bottom}, bar at {at.Bottom}");
-            DisplayBack(0, 0); await Task.Delay(1500);
+            Hunt.Line("before back"); DisplayBack(0, 0); Hunt.Line("after back"); await Task.Delay(1500); Hunt.Line("waited back");
         }
 
         var me = GetCurrentProcess(); var (gdi, user) = (GetGuiResources(me, 0), GetGuiResources(me, 1));
@@ -204,6 +204,23 @@ internal static class DeviceCheck
         var (gdiNow, userNow) = (GetGuiResources(me, 0), GetGuiResources(me, 1));
         check("showing the bar sixty times leaks nothing", gdiNow <= gdi + 10 && userNow <= user + 10, $"GDI {gdi} then {gdiNow}, USER {user} then {userNow}");
         bar.Close();
+    }
+    /// <summary>Only the screen changes, as Bar does them.</summary>
+    internal static async Task<int> Changes(int cycles, bool shown)
+    {
+        var bar = new Overlay(); if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300);
+        var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
+        for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
+        var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
+        var other = modes.Where(m => m.Height != now.Height && m.Height >= 600 && m.Bits == now.Bits).OrderBy(m => m.Height).FirstOrDefault();
+        other.Fields = 0x80000 | 0x100000;
+        for (var n = 0; n < cycles; n++)
+        {
+            Hunt.Line("before change"); var changed = ChangeDisplaySettingsW(ref other, 0); Hunt.Line($"after change {changed}"); await Task.Delay(1500);
+            Hunt.Line("before back"); DisplayBack(0, 0); Hunt.Line("after back"); await Task.Delay(1500);
+        }
+        bar.Close();
+        return 0;
     }
     [DllImport("kernel32.dll")] private static extern nint GetCurrentProcess();
 

@@ -165,7 +165,7 @@ internal sealed class Overlay : Window
     {
         if (msg == WM_DPICHANGED) Dispatcher.BeginInvoke(() => { if (last is { } a) Place(a, true); });
         // A screen came, went or changed, or the taskbar did: the place chosen before may be off the screen now.
-        if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && (int)wParam == SPI_SETWORKAREA)) Dispatcher.BeginInvoke(() => { locked = null; if (IsVisible && shown is { } e) Show(e); });
+        if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && (int)wParam == SPI_SETWORKAREA)) { Hunt.Line($"message {msg:x}"); if (Hunt.Mode != "nohook") Dispatcher.BeginInvoke(() => { Hunt.Line("place"); locked = null; if (IsVisible && shown is { } e) Show(e); Hunt.Line("placed"); }); }
         return 0;
     }
 

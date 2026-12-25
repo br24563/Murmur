@@ -35,7 +35,7 @@ internal static class Program
         }
         if (Array.IndexOf(args, "--check-devices") is >= 0 and var devices)
         {
-            app.Startup += async (_, _) => app.Shutdown(await DeviceCheck.Run(devices + 1 < args.Length ? args[devices + 1] : "."));
+            app.Startup += async (_, _) => app.Shutdown(await Hunt.Run(devices + 1 < args.Length ? args[devices + 1] : "."));
             return app.Run();
         }
         var main = running = new Controller(app.Dispatcher);
