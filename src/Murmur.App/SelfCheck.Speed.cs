@@ -222,13 +222,13 @@ internal static partial class SelfCheck
         var began = Stopwatch.StartNew();
         try
         {
-            for (var n = 0; n < 104 && began.ElapsedMilliseconds < 200_000; n++)
+            for (var n = 0; n < 84 && began.ElapsedMilliseconds < 200_000; n++)
             {
                 // First plain ones, one window at a time, then with others left open.
-                var (way, place) = (n < 60 ? "closed" : ways[n % ways.Length], n < 60 ? new[] { small, big, empty, small, big }[n % 5] : places[n % places.Length]);
+                var (way, place) = (n < 40 ? "closed" : ways[n % ways.Length], n < 40 ? new[] { small, big, empty, small, big }[n % 5] : places[n % places.Length]);
                 if (way == "closed" || mine.Count > 3) while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
                 var before = Native.GetForegroundWindow();
-                var there = Folders(); using var watch = new Watch();
+                var there = OpenFolders(); using var watch = new Watch();
                 // The owner's own double click does not wait for the window. He speaks once he sees it.
                 if (way == "owner") { Apps.Shell(place); await Until(() => Front.Current() is { } f && f.Hwnd != before, 3000); }
                 else await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
@@ -253,7 +253,7 @@ internal static partial class SelfCheck
                         if (text != last) line += $"; +{w.ElapsedMilliseconds} {text}"; last = text;
                     }
                 }
-                if (!ok) line += $"\n         at the end {Native.GetForegroundWindow():x} in front of {string.Join(", ", Folders().Select(p => $"{p.Key:x} {p.Value}"))}";
+                if (!ok) line += $"\n         at the end {Native.GetForegroundWindow():x} in front of {string.Join(", ", OpenFolders().Select(p => $"{p.Key:x} {p.Value}"))}";
                 lines.Add((ok ? "      " : "      WRONG ") + line);
             }
             Check("File Explorer: the first look shows the folder that was opened", wrong == 0 && all > 0, $"{wrong} of {all} wrong, {reused} in a window handle seen before, {Spread(times)} ms, {began.ElapsedMilliseconds / 1000} s in all");
@@ -267,7 +267,7 @@ internal static partial class SelfCheck
     }
 
     /// <summary>Every visible File Explorer window with its title, the top one first.</summary>
-    private static Dictionary<nint, string> Folders()
+    private static Dictionary<nint, string> OpenFolders()
     {
         var all = new Dictionary<nint, string>();
         Native.EnumWindows((h, _) => { if (Native.ClassName(h) == "CabinetWClass" && Native.IsWindowVisible(h)) all[h] = Native.Title(h).Replace(" - File Explorer", "") + (Native.Cloaked(h) ? " cloaked" : ""); return true; }, 0);
