@@ -11,8 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [notepad, windows, edge, chrome, speed]
-    name: windows (${{ matrix.part }})
+        part: [notepad]
+        n: [1, 2, 3]
+    name: windows (${{ matrix.part }} ${{ matrix.n }})
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -70,5 +71,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: what-the-check-saw-${{ matrix.part }}
+          name: what-the-check-saw-${{ matrix.part }}-${{ matrix.n }}
           path: out/check

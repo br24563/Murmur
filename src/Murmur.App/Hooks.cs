@@ -39,9 +39,6 @@ internal sealed class Hooks : IDisposable
     public volatile bool Watching;
     private readonly Takeover reach = new();
 
-    /// <summary>Stops the running request from the hook thread itself.</summary>
-    public Brake? Brake { get; init; }
-
     /// <summary>A key, a click or a firm mouse move by the owner. True for Escape.</summary>
     public event Action<bool>? Touched;
     /// <summary>A window of another app came to the front. Shell surfaces such as the taskbar never count.</summary>
@@ -131,11 +128,7 @@ internal sealed class Hooks : IDisposable
         if (mouse != 0) { UnhookWindowsHookEx(mouse); mouse = 0; }
     }
 
-    // Before everything else that waits for the UI thread: a request must not go on ahead of the owner's stop.
-    private void Post(Action a) => ui.BeginInvoke(a, DispatcherPriority.Send);
-
-    /// <summary>The owner took over. The work stops here and now; the UI only hears of it.</summary>
-    private void Touch(bool escape) { Input.OwnerTouched(); Brake?.Touch(escape); Post(() => Touched?.Invoke(escape)); }
+    private void Post(Action a) => ui.BeginInvoke(a, DispatcherPriority.Input);
 
     /// <summary>Tells the UI what became of the talk key.</summary>
     private void Say(TalkHold.News news)
@@ -233,7 +226,9 @@ internal sealed class Hooks : IDisposable
             // Typing in Murmur's own box or settings is not a takeover.
             else if (!IsModifier(k.vkCode) && Pid(GetForegroundWindow()) != Environment.ProcessId)
             {
-                Touch(k.vkCode == 0x1B);
+                Input.OwnerTouched();
+                var escape = k.vkCode == 0x1B;
+                Post(() => Touched?.Invoke(escape));
             }
         }
         return CallNextHookEx(keyboard, code, wParam, lParam);
@@ -246,7 +241,7 @@ internal sealed class Hooks : IDisposable
         {
             var move = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             if (!Watching || move.dwExtraInfo == Input.Tag) reach.Forget();
-            else if (reach.Moved(move.pt.X, move.pt.Y, Environment.TickCount64)) Touch(false);
+            else if (reach.Moved(move.pt.X, move.pt.Y, Environment.TickCount64)) { Input.OwnerTouched(); Post(() => Touched?.Invoke(false)); }
         }
         if (code >= 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN)
         {
@@ -257,7 +252,10 @@ internal sealed class Hooks : IDisposable
                 // and neither is one on the taskbar or the tray.
                 var hit = GetAncestor(WindowFromPoint(m.pt), GA_ROOT);
                 if (Pid(hit) != Environment.ProcessId && !App.Front.IsShell(hit))
-                    Touch(false);
+                {
+                    Input.OwnerTouched();
+                    Post(() => Touched?.Invoke(false));
+                }
             }
         }
         return CallNextHookEx(mouse, code, wParam, lParam);

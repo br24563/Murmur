@@ -37,7 +37,6 @@ internal static class Input
     /// </summary>
     private static void WaitForModifiers(CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
         if (!ModifiersDown()) return;
         var since = Volatile.Read(ref touches);
         var clock = Stopwatch.StartNew();
@@ -214,7 +213,6 @@ internal static class Input
             if (group.Count == 0) return;
             // The look takes a moment, in which the owner may press Ctrl: Enter would become Ctrl+Enter.
             do { await Ready(token); await stillOk(); } while (ModifiersDown());
-            token.ThrowIfCancellationRequested();   // letting go of the talk key can take a while
             SendNow(group.ToArray());
             sent += group.Count / 2;
             group.Clear();
