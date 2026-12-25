@@ -6,8 +6,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [bare, bare-beat, bare-screen, bare-screen-beat, bare-screen-nohook, bare-screen-nobar, full, full-beat, full-nolist, full-nolist-beat]
-        n: [1, 2]
+        mode: [screen-talk, screen-mouse, screen-mic, screen-whole, screen-age, full-nolist]
+        n: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 12
     env: { HUNT_MODE: "${{ matrix.mode }}", HUNT_CYCLES: "1" }
@@ -16,7 +16,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - run: dotnet publish src/Murmur.App -c Release -r win-x64 --self-contained true -o out/Murmur
-      - run: dotnet tool install -g dotnet-dump
       - name: Hunt
         shell: pwsh
         run: ./hunt.ps1

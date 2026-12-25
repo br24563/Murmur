@@ -12,7 +12,8 @@ internal static class Hunt
     private static readonly string FilePath = Environment.GetEnvironmentVariable("HUNT_FILE") ?? "hunt.txt";
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly object Gate = new();
-    public static void Line(string s) { last = Clock.ElapsedMilliseconds; lock (Gate) File.AppendAllText(FilePath, $"{Clock.ElapsedMilliseconds,7} t{Environment.CurrentManagedThreadId} {s}\n"); }
+    private static volatile bool changing;
+    public static void Line(string s) { if (s.StartsWith("before")) changing = true; last = Clock.ElapsedMilliseconds; lock (Gate) File.AppendAllText(FilePath, $"{Clock.ElapsedMilliseconds,7} t{Environment.CurrentManagedThreadId} {s}\n"); }
 
     private static bool Has(string part) => Mode.Contains(part);
     private static long last;
@@ -25,12 +26,12 @@ internal static class Hunt
     {
         new Thread(() =>
         {
-            var quiet = Has("full") ? 20_000 : 6000; var said = false;
+            var said = false;
             while (true)
             {
                 if (Has("beat")) ui.BeginInvoke(DispatcherPriority.Send, () => { });
                 Thread.Sleep(500);
-                if (said || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < quiet) continue;
+                if (said || !changing || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < 6000) continue;
                 said = true;
                 var sent = SendMessageTimeoutW(Bar, 0x8001, 0, 0, 2, 2000, out _); Line($"sent message arrives: {sent}");
                 var posted = PostMessageW(Bar, 0x8002, 0, 0); Thread.Sleep(1000); Line($"posted {posted}");
@@ -44,8 +45,9 @@ internal static class Hunt
         Watch(Dispatcher.CurrentDispatcher);
         Line($"start {Mode}, {Cycles} cycles");
         if (Has("screen")) Line($"screens {System.Windows.Forms.Screen.AllScreens.Length}");
+        await DeviceCheck.Some(Mode);
         var bad = Has("full") ? await DeviceCheck.Run(folder) : await DeviceCheck.Changes(Cycles, !Has("nobar"));
-        Line("DONE");
+        changing = false; Line("DONE");
         return bad;
     }
 }

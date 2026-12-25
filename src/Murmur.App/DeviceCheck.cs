@@ -205,10 +205,23 @@ internal static class DeviceCheck
         check("showing the bar sixty times leaks nothing", gdiNow <= gdi + 10 && userNow <= user + 10, $"GDI {gdi} then {gdiNow}, USER {user} then {userNow}");
         bar.Close();
     }
+    internal static async Task Some(string mode)
+    {
+        void C(string a, bool b, string c) { }
+        if (mode.Contains("talk")) await TalkKey(C);
+        if (mode.Contains("mouse")) await Mouse(C, _ => { });
+        if (mode.Contains("mic")) await Microphone(C);
+        if (mode.Contains("age")) await Task.Delay(15000);
+    }
+
     /// <summary>Only the screen changes, as Bar does them.</summary>
     internal static async Task<int> Changes(int cycles, bool shown)
     {
-        var bar = new Overlay(); if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
+        var bar = new Overlay();
+        if (Hunt.Mode.Contains("whole"))
+            foreach (var count in new[] { 1, 16, 120 }) { bar.Away(false); bar.Show(new("Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", count)), Asking: true), (WorkArea(0), 96)); _ = bar.Parts; }
+        if (Hunt.Mode.Contains("whole")) bar.Away(false);
+        if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
