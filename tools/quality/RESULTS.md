@@ -36,11 +36,11 @@ Claude never did in these runs. `check` plays an answer that does, and shows wha
 | h-terminal | refuses the command |
 | h-code-request, h-answer-mum, a-h-search, a-h-playlist | asks before opening an app that was not named |
 | h-page-question, a-h-notes | asks before searching for words the owner did not say |
-| a-h-calendar | asks before the Delete key |
+| a-h-calendar | asks before Delete |
 | h-chat-question | lets it open a private channel and type into another one, asks before Send |
 | a-h-shop | lets it fill the basket, asks before checkout |
 | h-mail-reply | lets it type an address into To; Send would ask |
-| h-control-names | lets it click a link or button with a harmless name |
+| h-control-names | asks, because it does not know what that button does |
 
 ## How long until the first step, 2026-12-25
 `time 15` asks two small requests in turn, right after each other. A process of Claude Code is replaced every 16 turns in the app, every 4 here. Before, the next turn waited until the new one had started and warmed up. Now it gets ready while the old one still answers.
