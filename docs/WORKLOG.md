@@ -22,22 +22,8 @@ Pull requests: `gh pr create` does not work here. Push, then `gh api repos/br245
 
 Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Result files may not be downloadable, so everything that matters must be printed.
 
-## Workstreams
-| # | Topic | State | Files owned now |
-|---|---|---|---|
-| 1 | Real apps | done, pull request 4 | |
-| 2 | Safety review | done, pull request 3 | |
-| 2b | Buttons whose name is not known ask | done, pull request 9 | |
-| 3 | Claude quality | done, pull request 2 | |
-| 4 | Inherited Windows code | done, pull request 5 | |
-| 5 | ChatGPT test | done, pull request 8 | |
-| 4b | One hang of the device check right after a screen change | in progress, work/screen-change | Overlay.cs, DeviceCheck.cs, devices.yml |
-| 6 | Speed and first use | done, pull request 10 | |
-| 6b | A new File Explorer window can briefly show another folder's entries | in progress, work/first-look | WinHands.cs, Screen.cs, Front.cs, Apps.cs, SelfCheck.Speed.cs, WindowsRules.cs |
-| 7 | Packaging | done, pull request 12 | |
-| - | New speech files | accepted by the owner | |
-
-Sub-sessions report to the lead session. If the lead changes, the new lead reads the open pull requests and branches `work/*` and goes on from there.
+## State on 2026-12-25
+All seven workstreams are done and merged (pull requests 1 to 18). No sub-session is running. What is left needs the owner: see the open questions.
 
 ## Done, with proof
 - Baseline, 2026-12-25: 71 engine tests, a check in real Notepad.
@@ -51,12 +37,17 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 - Workstream 6: reading speech takes a quarter to two fifths less time (3 s of speech: about 225 ms before, 155 ms now, on GitHub's machine), the turn after Claude's process is replaced no longer waits for it, a File Explorer window counts only with its files, clearer first-use messages. Table in tools/quality/RESULTS.md and in the "speed" part of the Windows check.
 - Workstream 7: "Make the packages" builds Murmur-win-x64.zip (75.6 MB) and Murmur-win-arm64.zip (70.1 MB) on every push to main, and a machine that did not build them starts each one. "Start with Windows" is off by default. docs/TROUBLESHOOTING.md quotes only messages that exist, a test checks it. The steps for a release are in the description of pull request 12; nothing was released.
 
-## Known faults and limits
-- A request right after a folder opens can start with another folder's list (run 51735987973). Workstream 6b.
-- "Check keys, microphone and bar" hung once on main right after a screen change (run 51734410660). Not known yet whether Murmur can freeze there. Workstream 4b.
-- Speech model: on 2026-12-25 the source stored the same model in two files instead of one, which stopped new installs. The owner accepted the new files that day. Murmur now pins each unpacked file, so a repack no longer matters, but another split or a new model would stop new installs again. A lasting fix is a copy in this project's own releases: needs the owner's yes. Any edit of SpeechModels.cs drops the model cache of the check.
-- Links in languages that no list knows ("Köp nu") and unknown names on tabs, rows, checkboxes and radios do not ask.
+- After opening a folder, Murmur waits until File Explorer says that the front window shows it: 0 of 240 openings wrong, 35 of 384 before (pull request 15).
+- A stop by key, click or firm mouse move cancels the request on the hook thread, also while the UI thread is busy: 0 of 24 tries let something out, 5 of 36 before (pull request 18).
+- The tray icon has its own thread, so nothing on the UI thread listens to .NET's SystemEvents (pull request 17). That listener was needed for every freeze seen in the device check after a screen change. The whole app never froze when the change came from outside, before or after, so no cure is proven.
+- Speech model: on 2026-12-25 the source stored the same model in two files instead of one, which stopped new installs. The owner accepted the new files that day (pull request 16). Each unpacked file is pinned now, so a repack no longer matters.
+
+## Known limits
+- Another split of the speech files or a new model at the source would stop new installs again. Any edit of SpeechModels.cs drops the model cache of the check.
+- Names are all Murmur sees. A harmless name that does something else, links that do not sound like a button or are in a language that no list knows ("Köp nu"), and unknown names on tabs, rows, checkboxes and radios do not ask.
 - If a page itself moves the cursor into a password field during typing, up to 4 letters in browsers and 8 elsewhere can land, more if the field appears after typing began.
+- Holding the talk key stops a request through the UI thread, so it can lag while Murmur is busy. A key or click does not.
+- What is already inside Windows or the other app when the owner stops cannot be taken back.
 
 ## Decisions
 - The shorter prompt from workstream 3 is not used: its numbers were not better beyond the noise. It is in commit f59bec9 of pull request 2.
@@ -64,10 +55,12 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 - The plan's 5-hour usage limit ended two sessions once (05:07 UTC). They go on when told to after the reset. Push after each step.
 
 ## Open questions for the owner
-None yet.
+1. A copy of the speech model in this project's own releases, so that nobody else can break new installs. It is an upload and needs a yes.
+2. A first release. The steps are in the description of pull request 12.
+3. Delete the leftover branches: work/throwaway-*, work/codex-try, windows-check, check-output, and the merged work/* branches. Sessions may not delete branches.
 
 ## Never tested
-A real sign-in with "Start with Windows" on, the SmartScreen warning, real microphones, signed-in ChatGPT or Gemini, real websites, Store versions of Notepad and Calculator, real mail, shop or bank pages.
+A real sign-in with "Start with Windows" on, the SmartScreen warning, real microphones, signed-in ChatGPT or Gemini, real websites, docking, real sleep and lock, several screens, high scaling, speech on ARM64, Store versions of Notepad and Calculator, real mail, shop or bank pages.
 
 ## Leftovers
 Branches work/throwaway-* and work/codex-try hold test code that must not be merged. They can be deleted; sessions are not allowed to. windows-check and check-output are older leftovers.

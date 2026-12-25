@@ -28,7 +28,7 @@ The engine only knows the `IHands` interface, so the tests run it against a pret
 5. Password fields are never typed into, by text or by keys. A field that is only named like one counts too. After a step that can move the keyboard, also a Tab or line break inside text, Murmur waits until it is known where it went.
 6. Text on screen cannot pick a web address the owner did not say.
 7. Half an answer from an AI never runs as a step.
-8. Stopping ends everything, also an open question.
+8. Stopping ends everything, also an open question. A key, a click or a firm mouse move cancels the request where Windows reports it (`Brake.cs`), so a busy window cannot let one more step out.
 9. A name is judged as a person reads it: invisible, full-width and look-alike letters do not hide a word. A button whose name says nothing (no name, an arrow, another alphabet) asks.
 10. OK, Yes, Continue and the like always ask, and the question says what the window is about. Next, Save, Close and Done ask only next to a Cancel, a price or a warning, or when the window cannot be read.
 11. Text typed in pieces, also key by key, is checked as one text.
