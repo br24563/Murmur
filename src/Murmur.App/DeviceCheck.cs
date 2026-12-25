@@ -53,9 +53,9 @@ internal static class DeviceCheck
             Check("Windows structures have the right size", sizes == "40 48 24 32 40 8", sizes);
             return Task.CompletedTask;
         });
-        if (!Hunt.Mode.Contains("notalk")) await Part("talk key", () => TalkKey(Check));
-        if (!Hunt.Mode.Contains("nomouse")) await Part("mouse", () => Mouse(Check, Note));
-        if (!Hunt.Mode.Contains("nomic")) await Part("microphone", () => Microphone(Check));
+        if (!Hunt.Mode.Contains("xtalk")) await Part("talk key", () => TalkKey(Check));
+        if (!Hunt.Mode.Contains("xmouse")) await Part("mouse", () => Mouse(Check, Note));
+        if (!Hunt.Mode.Contains("xmic")) await Part("microphone", () => Microphone(Check));
         await Part("the bar", () => Bar(Check, Note));
         if (!Hunt.Mode.Contains("toend")) return 0;
         await Part("the Yes button", () => Yes(Check, Note));
@@ -177,7 +177,7 @@ internal static class DeviceCheck
         }
         var normal = WorkArea(0);
         var words = "Send this message to Anna Lee? Hello Anna, I am running a little late for the meeting this morning, please start without me.";
-        if (!Hunt.Mode.Contains("nowhole")) {
+        if (!Hunt.Mode.Contains("xwhole")) {
         Whole("a question with its buttons fits", words, normal, 96);
         // As narrow as a 1280 pixel screen at 200%, which leaves 640 units.
         Whole("it fits a small screen at high scaling", words, new RECT { Left = normal.Left, Top = normal.Top, Right = normal.Left + 640, Bottom = normal.Top + 380 }, 96);
@@ -185,12 +185,12 @@ internal static class DeviceCheck
         Whole("a very long one can be scrolled", "Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", 120)) + "the end", normal, 96);
 
         }
-        bar.Away(false); bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
+        if (!Hunt.Mode.Contains("xaway")) bar.Away(false); bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
         var other = modes.Where(m => m.Height != now.Height && m.Height >= 600 && m.Bits == now.Bits).OrderBy(m => m.Height).FirstOrDefault();
-        note($"screen {now.Width}x{now.Height}, other sizes: {string.Join(" ", modes.Select(m => $"{m.Width}x{m.Height}").Distinct())}");
+        if (!Hunt.Mode.Contains("xnote")) note($"screen {now.Width}x{now.Height}, other sizes: {string.Join(" ", modes.Select(m => $"{m.Width}x{m.Height}").Distinct())}");
         if (other.Height == 0) note("NOT TESTED  a screen that changes size: this one has only one");
         else
         {
@@ -211,19 +211,19 @@ internal static class DeviceCheck
     internal static async Task Some(string mode)
     {
         void C(string a, bool b, string c) { }
-        if (mode.Contains("talk")) await TalkKey(C);
-        if (mode.Contains("mouse")) await Mouse(C, _ => { });
-        if (mode.Contains("mic")) await Microphone(C);
-        if (mode.Contains("age")) await Task.Delay(15000);
+        if (mode.Contains("+talk")) await TalkKey(C);
+        if (mode.Contains("+mouse")) await Mouse(C, _ => { });
+        if (mode.Contains("+mic")) await Microphone(C);
+        if (mode.Contains("+age")) await Task.Delay(15000);
     }
 
     /// <summary>Only the screen changes, as Bar does them.</summary>
     internal static async Task<int> Changes(int cycles, bool shown)
     {
         var bar = new Overlay();
-        if (Hunt.Mode.Contains("whole"))
+        if (Hunt.Mode.Contains("+whole"))
             foreach (var count in new[] { 1, 16, 120 }) { bar.Away(false); bar.Show(new("Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", count)), Asking: true), (WorkArea(0), 96)); _ = bar.Parts; }
-        if (Hunt.Mode.Contains("whole")) bar.Away(false);
+        if (Hunt.Mode.Contains("+whole")) bar.Away(false);
         if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
