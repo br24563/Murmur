@@ -13,7 +13,7 @@ internal static class Hunt
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly object Gate = new();
     private static volatile bool changing;
-    public static void Line(string s) { if (s.StartsWith("before")) changing = true; last = Clock.ElapsedMilliseconds; lock (Gate) File.AppendAllText(FilePath, $"{Clock.ElapsedMilliseconds,7} t{Environment.CurrentManagedThreadId} {s}\n"); }
+    public static void Line(string s) { if (s.StartsWith("before")) changing = true; if (s.StartsWith("waited back")) changing = false; last = Clock.ElapsedMilliseconds; lock (Gate) File.AppendAllText(FilePath, $"{Clock.ElapsedMilliseconds,7} t{Environment.CurrentManagedThreadId} {s}\n"); }
 
     private static bool Has(string part) => Mode.Contains(part);
     private static long last;

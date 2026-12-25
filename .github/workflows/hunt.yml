@@ -6,7 +6,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [screen-talk, screen-mouse, screen-mic, screen-whole, screen-age, full-nolist]
+        mode: [full, screen-talk-mouse-mic-whole, screen-mouse-mic-whole, screen-talk-mic-whole, screen-talk-mouse-whole, screen-talk-mouse-mic]
         n: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 12
