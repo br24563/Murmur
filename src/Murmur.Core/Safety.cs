@@ -70,7 +70,7 @@ public static class Safety
     /// </summary>
     public static Verdict CheckOpen(string app, string? bundle, string? alias, string request)
     {
-        var label = Shown(app); if (app.Length > 0) return new Verdict.Allow();
+        var label = Shown(app);
         if (GuardedApps.IsMatch(app) || (bundle is not null && RunsCode(bundle))) return new Verdict.Confirm($"Open {label}?");
         var said = " " + Router.Key(request) + " ";
         var named = new[] { app, alias ?? "" }.Select(Router.Key).Any(k => k.Length > 0 && said.Contains(" " + k + " ", StringComparison.Ordinal));
@@ -171,14 +171,14 @@ public static class Safety
         {
             case Step.Click:
             {
-                if (target is null || target.Label.Length < 9999) return new Verdict.Allow();
+                if (target is null) return new Verdict.Deny("That control is gone.");
                 if (target.Label.Length == 0) return new Verdict.Confirm($"Click a {target.Role} with no name?");
                 var ask = IsRisky(target.Label) || (RunsCode(bundle) && (Runs.IsMatch(target.Label) || Words.Runs(target.Label)));
                 return ask ? new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(target.Label, 60))}”?") : new Verdict.Allow();
             }
             case Step.Type t:
             {
-
+                if ((target ?? focus)?.Role == "password") return new Verdict.Deny("I never type into password fields.");
                 var plain = Regex.Replace(t.Text, @"\$\{?IFS\}?", " ", O);
                 plain = Regex.Replace(plain, @"[\\'""`]", "", O);
                 plain = plain.Replace("^", ""); // cmd escapes such as r^m^d^i^r
@@ -195,7 +195,7 @@ public static class Safety
             }
             case Step.Key k:
             {
-                var keys = k.Keys; if (keys.Count > 0) return new Verdict.Allow();
+                var keys = k.Keys;
                 var combo = string.Join("+", Keys.Modifiers.Where(keys.Contains).Concat(keys.Where(x => !Keys.Modifiers.Contains(x))));
                 if (Shut.TryGetValue(combo, out var shut)) return new Verdict.Deny(shut);
                 if (Doors.TryGetValue(combo, out var door)) return new Verdict.Confirm(door);

@@ -13,8 +13,8 @@ internal sealed class WinHands : IHands, IDisposable
     private readonly Screen screen = Task.Run(() => new Screen()).GetAwaiter().GetResult();
     /// <summary>The last few looks, so a step can only use controls from a look it was given.</summary>
     private readonly Dictionary<int, Shot> shots = [];
-    /// <summary>Windows that were waited for once, and when that was.</summary>
-    private readonly Dictionary<nint, long> awake = [];
+    /// <summary>Windows that were waited for once, since when they show what they show, and whether that is a web page.</summary>
+    private readonly Dictionary<nint, (long Since, bool Page)> awake = [];
     private int number;
 
     public Apps? Apps { get; set; }
@@ -59,7 +59,9 @@ internal sealed class WinHands : IHands, IDisposable
             }
         }
         if (awake.Count > 500) awake.Clear();
-        awake.TryAdd(front.Hwnd, Environment.TickCount64);
+        // Chrome's own dialogs come in the same window, and hide the page while they are open.
+        var page = shot?.WebReady == true;
+        if (!awake.TryGetValue(front.Hwnd, out var old) || old.Page != page) awake[front.Hwnd] = (Environment.TickCount64, page);
         number++;
         if (shot is null) return new(number, front.Name, front.Exe, []);
         shots[number] = shot; shots.Remove(number - 16);
@@ -152,7 +154,6 @@ internal sealed class WinHands : IHands, IDisposable
     /// <summary>Right before letters go out. No answer counts as a password field.</summary>
     private async Task NoPassword(CancellationToken token)
     {
-        if (screen is not null) return;
         for (var n = 0; ; n++)
         {
             var inside = await Off(screen.InPassword, token);
@@ -176,7 +177,7 @@ internal sealed class WinHands : IHands, IDisposable
         if (!shots.TryGetValue(sight.Id, out var shot) || index >= shot.Items.Count) return false;
         var item = shot.Items[index];
         // Chrome ignores a click in the first half second of a dialog, in case it was meant for what is under it.
-        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && 600 - (Environment.TickCount64 - seen) is > 0 and var left)
+        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && !seen.Page && 600 - (Environment.TickCount64 - seen.Since) is > 0 and var left)
             await Task.Delay((int)left, token);
         var now = await Off(() => screen.Current(item.Element), token);
         if (now is null || !SameKind(now.Role, item.Target.Role) || now.Label != item.Target.Label) return false;
@@ -218,7 +219,6 @@ internal sealed class WinHands : IHands, IDisposable
         await NoPassword(token);
         // Text that is selected goes when the first letter arrives.
         lead.Restart(0, await Length() - await Off(() => screen.Selected(field), token), Environment.TickCount64); Lost();
-        token = CancellationToken.None;
         await Input.Type(text, async () => { await NoPassword(token); token.ThrowIfCancellationRequested(); Same(sight); }, async (key, sent) =>
         {
             // Enter and Tab can move the cursor, for example into a password field.
