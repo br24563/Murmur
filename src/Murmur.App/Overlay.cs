@@ -108,7 +108,8 @@ internal sealed class Overlay : Window
     private (RECT Work, uint Dpi)? last;
 
     public event Action<bool>? Answered;
-    private readonly Button yes;
+    private readonly Button yes, no;
+    private readonly Border pill;
     /// <summary>The middle of the Yes button on the screen, for the self-check.</summary>
     internal Murmur.Core.PointD YesAt { get { var p = yes.PointToScreen(new Point(yes.ActualWidth / 2, yes.ActualHeight / 2)); return new(p.X, p.Y); } }
 
@@ -127,10 +128,11 @@ internal sealed class Overlay : Window
         }
         yes = Make("Yes", true);
         buttons.Children.Add(yes);
-        buttons.Children.Add(Make("No", false));
+        no = Make("No", false);
+        buttons.Children.Add(no);
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(dot); row.Children.Add(text); row.Children.Add(buttons);
-        var pill = new Border
+        pill = new Border
         {
             Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 10, 18, 10), Child = row,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 24), MaxWidth = 720,
@@ -162,11 +164,24 @@ internal sealed class Overlay : Window
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)ex);
     }
 
+    /// <summary>The text is longer than the screen allows, so it can be scrolled.</summary>
+    internal bool Scrolls => false;
+    /// <summary>Where the parts are inside the window, for the check.</summary>
+    internal (Rect Window, Rect Pill, Rect Text, Rect Yes, Rect No) Parts
+    {
+        get
+        {
+            UpdateLayout();
+            Rect At(FrameworkElement x) => x.TransformToAncestor((Visual)Content).TransformBounds(new Rect(x.RenderSize));
+            return (new Rect(((FrameworkElement)Content).RenderSize), At(pill), At(text), At(yes), At(no));
+        }
+    }
+
     /// <summary>The screen of the app being worked on: the front app, else the last app, else the one under the pointer.</summary>
-    private static (RECT Work, uint Dpi) AreaFor(Controller e)
+    private static (RECT Work, uint Dpi) AreaFor(nint app)
     {
         var target = GetForegroundWindow();
-        if (target == 0 || Pid(target) == Environment.ProcessId || Front.IsShell(target)) target = e.LastApp;
+        if (target == 0 || Pid(target) == Environment.ProcessId || Front.IsShell(target)) target = app;
         nint mon;
         if (target != 0 && IsWindow(target)) mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
         else { GetCursorPos(out var p); mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); }
@@ -195,17 +210,12 @@ internal sealed class Overlay : Window
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
     }
 
-    public void Show(Controller e)
+    /// <param name="at">Only the check gives a place.</param>
+    public void Show(BarView e, (RECT Work, uint Dpi)? at = null)
     {
-        if (!e.Visible)
-        {
-            Hide();
-            if (!e.Running) locked = null;
-            return;
-        }
-        text.Text = e.Status;
+        text.Text = e.Text;
         dot.Fill = e.Listening ? Brushes.IndianRed : e.Bad ? Look.Warn : e.Running ? Look.Accent : Look.Good;
-        var asking = e.Question is not null && !e.Listening;
+        var asking = e.Asking && !e.Listening;
         buttons.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
         if (hwnd == 0) new WindowInteropHelper(this).EnsureHandle();
         if (asking != clickable) Restyle(asking);
@@ -213,13 +223,22 @@ internal sealed class Overlay : Window
         if (e.Running && locked is { } l) area = l;
         else
         {
-            area = AreaFor(e);
+            area = at ?? AreaFor(e.App);
             locked = e.Running ? area : null;
         }
         Place(area);
         if (!IsVisible) Show();
     }
+
+    public void Away(bool running)
+    {
+        Hide();
+        if (!running) locked = null;
+    }
 }
+
+/// <summary>What the bar shows. <see cref="App"/> is the last app in front.</summary>
+internal sealed record BarView(string Text, bool Asking = false, bool Listening = false, bool Bad = false, bool Running = false, nint App = 0);
 
 /// <summary>The typed request box (the typed-box hotkey or the tray). It hands the request back to the app that was in front.</summary>
 internal sealed class AskBox : Window

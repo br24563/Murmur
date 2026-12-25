@@ -41,6 +41,11 @@ internal static class Program
             app.Startup += async (_, _) => app.Shutdown(await SelfCheck.Run(check + 1 < args.Length ? args[check + 1] : "."));
             return app.Run();
         }
+        if (Array.IndexOf(args, "--check-devices") is >= 0 and var devices)
+        {
+            app.Startup += async (_, _) => app.Shutdown(await DeviceCheck.Run(devices + 1 < args.Length ? args[devices + 1] : "."));
+            return app.Run();
+        }
         var main = running = new Controller(app.Dispatcher);
         app.Startup += (_, _) => main.Start();
         app.Exit += (_, _) => main.Dispose();

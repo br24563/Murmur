@@ -56,7 +56,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings or quit.
         Try("tray", () => tray = new Tray(this));
-        Try("bar", () => { bar = new Overlay(); bar.Answered += Reply; Changed += () => bar.Show(this); });
+        Try("bar", () => { bar = new Overlay(); bar.Answered += Reply; Changed += () => { if (Visible) bar.Show(new(Status, Question is not null, Listening, Bad, Running, LastApp)); else bar.Away(Running); }; });
         Try("typed box", () =>
         {
             box = new AskBox();
