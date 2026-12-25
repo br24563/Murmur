@@ -23,7 +23,7 @@ Pull requests: `gh pr create` does not work here. Push, then `gh api repos/br245
 Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Result files may not be downloadable, so everything that matters must be printed.
 
 ## State on 2026-12-25
-All seven workstreams are done and merged (pull requests 1 to 18). No sub-session is running. What is left needs the owner: see the open questions.
+All seven workstreams are done and merged (pull requests 1 to 20). No sub-session is running. What is left needs the owner: see the open questions.
 
 ## Done, with proof
 - Baseline, 2026-12-25: 71 engine tests, a check in real Notepad.
@@ -41,8 +41,10 @@ All seven workstreams are done and merged (pull requests 1 to 18). No sub-sessio
 - A stop by key, click or firm mouse move cancels the request on the hook thread, also while the UI thread is busy: 0 of 24 tries let something out, 5 of 36 before (pull request 18).
 - The tray icon has its own thread, so nothing on the UI thread listens to .NET's SystemEvents (pull request 17). That listener was needed for every freeze seen in the device check after a screen change. The whole app never froze when the change came from outside, before or after, so no cure is proven.
 - Speech model: on 2026-12-25 the source stored the same model in two files instead of one, which stopped new installs. The owner accepted the new files that day (pull request 16). Each unpacked file is pinned now, so a repack no longer matters.
+- A browser's own buttons, such as "Sign in to Chrome?", are not text of the page any more. Chrome takes that one away by itself, and during a question it made a Yes do nothing (pull request 20). The full Chrome check then ran 300 times: that fault never came back, and the last 100 runs were all green.
 
 ## Known limits
+- When a page still glides or has only just opened, Murmur can hold back after a Yes or before a question. The AI hears why and tries again, so the same question can come twice. In 300 runs this never led to more than one click.
 - Another split of the speech files or a new model at the source would stop new installs again. Any edit of SpeechModels.cs drops the model cache of the check.
 - Names are all Murmur sees. A harmless name that does something else, links that do not sound like a button or are in a language that no list knows ("Köp nu"), and unknown names on tabs, rows, checkboxes and radios do not ask.
 - If a page itself moves the cursor into a password field during typing, up to 4 letters in browsers and 8 elsewhere can land, more if the field appears after typing began.
