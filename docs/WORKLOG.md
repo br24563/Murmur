@@ -27,12 +27,13 @@ Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Resul
 |---|---|---|---|
 | 1 | Real apps | done, pull request 4 | |
 | 2 | Safety review | done, pull request 3 | |
-| 2b | Buttons whose name is not known must ask | in progress, work/unknown-names | Safety.cs, Words.cs, Runner.cs, SafetyTests.cs, RunnerTests.cs, Pretend.cs, break_rules.py, rules in DESIGN.md |
+| 2b | Buttons whose name is not known ask | done, pull request 9 | |
 | 3 | Claude quality | done, pull request 2 | |
-| 4 | Inherited Windows code | in progress, work/windows-code (pull request 5) | all of src/Murmur.App except SelfCheck*.cs, SpeechModels.cs, AudioMath.cs, Geometry.cs, Takeover.cs, Choice.cs |
-| 5 | ChatGPT test | in progress, work/codex | CodexSession.cs, CodexTests.cs, tools/codex-check, own workflow file |
-| 6 | Speed and first use | waiting for 4 | |
+| 4 | Inherited Windows code | done, pull request 5 | |
+| 5 | ChatGPT test | done, pull request 8 | |
+| 6 | Speed and first use | in progress, work/speed-first-use | all of src/Murmur.App, ClaudeSession.cs, GeminiSession.cs, Choice.cs, SpeechInstall.cs, Router.cs, WindowsRules.cs, Desktop.cs, tools/quality, check.yml, devices.yml, README.md |
 | 7 | Packaging | last | |
+| - | New speech files | ready, draft pull request 7, WAITS FOR THE OWNER'S YES | SpeechModels.cs |
 
 Sub-sessions report to the lead session. If the lead changes, the new lead reads the open pull requests and branches `work/*` and goes on from there.
 
@@ -42,15 +43,20 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 - Workstream 1: the Windows check has four parts (notepad, windows, edge, chrome) and drives real Edge, Chrome, File Explorer, classic Calculator and Settings. Green three times (runs 51726618959, 51726620622, 51726623220). With the cursor rules off it fails (51725328556), with the safety rules off too (51725827102). Fixed: letters in password fields after a cursor move by Murmur (6 before, 0 now), letters after a stop on slow apps (149 before, at most 7 in the final runs), the address bar in questions, scroll end, unlabelled text boxes, Chrome dialogs.
 - Workstream 2: 434 engine tests. `tests/break_rules.py` breaks 100 rules, tests notice all 100 (run again by the lead).
 
+- Workstream 4: talk key never stuck, AltGr, Yes counts only after half a second, whole questions in sight, downloads that go on, damaged model noticed, swapped mouse buttons. Own check "Check keys, microphone and bar" on x64 and ARM64. The microphone code was largely rewritten and never met a real microphone.
+- Workstream 2b: a button or menu item asks unless its whole name is known to be harmless. The lead tried 154 risky names of its own: none got through on buttons and menu items (only Reply and Copy link are free). 124 rules broken on purpose, all noticed.
+- Workstream 5: tools/codex-check asks the real codex.exe 0.179.0, 0.180.0 and 0.181.0-alpha.22 for every tool on Windows (run 51732467213, green three times). With normal settings the tools worked, with Murmur's settings nothing ran. Closed on the way: a second AI, the owner's notify program, a trusted project's MCP server, versions that were never checked. 0.181 is not listed, because it is a test version.
+
 ## Known faults and limits
-- New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. The check on GitHub does not see it, because it keeps the old model in its cache. Workstream 4 compares old and new files. A new fingerprint is the owner's decision unless the four files are the same.
-- A button with a name on no list goes through without a question ("Wire funds", "Cast vote"). Workstream 2b.
+- New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. It is the same model in two files instead of one: 1,234 fingerprint lines equal, compared by workstream 4 and again by the lead. The owner has been asked whether to accept the new fingerprints. Any edit of SpeechModels.cs drops the model cache of the check.
+- Links in languages that no list knows ("Köp nu") and unknown names on tabs, rows, checkboxes and radios do not ask.
 - If a page itself moves the cursor into a password field during typing, up to 4 letters in browsers and 8 elsewhere can land, more if the field appears after typing began.
-- For workstream 4: a crash when the old focused item is gone, Yes should ignore clicks for the first 0.5 s, dialog text beyond 90 lines, one stop with 69 letters (limit 60).
+- `tools/quality -- check` says 2 wrong since pull request 9, because the engine asks earlier: h-control-names needs "yes": true, a-h-calendar another bad sample.
 
 ## Decisions
 - The shorter prompt from workstream 3 is not used: its numbers were not better beyond the noise. It is in commit f59bec9 of pull request 2.
-- Claude requests: at most 600 in all. Workstream 3 may use 500; 100 are kept for workstream 6. Used so far: 451, all by workstream 3.
+- Claude requests: at most 600 in all. Workstream 3 may use 500; 100 are kept for workstream 6. Used so far: 451 by workstream 3. Workstream 6 may use 100.
+- The plan's 5-hour usage limit ended two sessions once (05:07 UTC). They go on when told to after the reset. Push after each step.
 
 ## Open questions for the owner
 None yet.
@@ -59,4 +65,4 @@ None yet.
 Real microphones, signed-in ChatGPT or Gemini, real websites, Store versions of Notepad and Calculator, real mail, shop or bank pages.
 
 ## Leftovers
-Branch work/throwaway-focus holds deliberately broken code from a test. It can be deleted; sessions are not allowed to. windows-check and check-output are older leftovers.
+Branches work/throwaway-focus and work/codex-try hold test code that must not be merged. They can be deleted; sessions are not allowed to. windows-check and check-output are older leftovers.
