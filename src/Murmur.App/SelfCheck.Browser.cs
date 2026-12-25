@@ -49,13 +49,6 @@ internal static partial class SelfCheck
         public void Dispose() => web.Close();
     }
 
-    private static string Describe(string name)
-    {
-        using var a = new FlaUI.UIA3.UIA3Automation();
-        var root = a.FromHandle(Front.Current()!.Hwnd);
-        return string.Join(" / ", root.FindAllDescendants(c => c.ByName(name)).Select(e => $"{e.Properties.ControlType.ValueOrDefault} aria {e.Properties.AriaRole.ValueOrDefault} [{e.Properties.AriaProperties.ValueOrDefault}] focusable {e.Properties.IsKeyboardFocusable.ValueOrDefault} value {e.Patterns.Value.IsSupported} readonly {e.Patterns.Value.PatternOrDefault?.IsReadOnly.ValueOrDefault} text {e.Patterns.Text.IsSupported} edit {e.Patterns.TextEdit.IsSupported} parent {e.Parent?.Properties.ControlType.ValueOrDefault}"));
-    }
-
     private static string? BrowserPath(string exe) => new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.LocalApplicationData }
         .Select(f => Path.Combine(Environment.GetFolderPath(f), exe == "chrome.exe" ? @"Google\Chrome\Application\chrome.exe" : @"Microsoft\Edge\Application\msedge.exe")).FirstOrDefault(File.Exists);
 
@@ -70,11 +63,11 @@ internal static partial class SelfCheck
         var run = 0; var key = "";
         var told = new List<string>();
         string V(string value) => server.Value(key, value);
-        async Task Show(string part)
+        async Task Show(string part, string more)
         {
             key = $"{++run}{part}";
             var start = new ProcessStartInfo(path) { UseShellExecute = false };
-            foreach (var a in new[] { "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--start-maximized", $"http://localhost:{server.Port}/?show={part}&run={run}" }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--start-maximized", $"http://localhost:{server.Port}/?show={part}&run={run}{more}" }) start.ArgumentList.Add(a);
             var p = Process.Start(start); first ??= p;
             if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
         }
@@ -84,9 +77,9 @@ internal static partial class SelfCheck
         // Long enough for a click that should not have happened to show up.
         static Task Rest() => Task.Delay(400);
 
-        async Task Part(string part, Func<Task> body)
+        async Task Part(string part, Func<Task> body, string more = "")
         {
-            try { await Show(part); Took(); await body(); }
+            try { await Show(part, more); Took(); await body(); }
             catch (Exception e) { Check($"{name}: {part}", false, e.Message + " " + e.GetType().Name); }
         }
 
@@ -118,6 +111,30 @@ internal static partial class SelfCheck
                 var send = await Ask("press the Send button now", false, ["click {button Send}", "done"]);
                 Report("the page with the password was read", read.AI.Turns.Count == 2 && read.AI.Turns[1].Contains("Sign in") && read.AI.Turns[1].Contains("password Old password") && send.Questions.Count == 1 && V("old") == "16", read, $"{V("old")} letters in the old password");
             });
+            // Every way a step can move the cursor, then text for wherever the cursor is. On the busy page Tab, Enter and buttons take over a second.
+            foreach (var busy in new[] { false, true })
+                await Part("login", async () =>
+                {
+                    foreach (var (how, steps) in new (string, string[])[]
+                    {
+                        ("Tab in the text", ["type {field User} \"a\\tabc123\""]),
+                        ("a Tab step", ["type {field User} \"b\"", "key tab", "type \"abc123\""]),
+                        ("a Shift+Tab step", ["type {field Hint} \"c\"", "key shift+tab", "type \"abc123\""]),
+                        ("an Enter step", ["type {field User} \"d\"", "key return", "type \"abc123\""]),
+                        ("a button that moves the cursor", ["type {field User} \"e\"", "click {button Jump}", "type \"abc123\""]),
+                        ("a button that moves it later", ["type {field User} \"f\"", "click {button Jump later}", "type \"abc123\""]),
+                    })
+                    {
+                        var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
+                        Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
+                    }
+                    var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);
+                    Report($"{(busy ? "on a busy page, " : "")}a field that is named still gets its text", back.End.How == Ending.Kind.Done && V("user") == "abdefg" && V("pass") == "0", back, $"user {V("user")}");
+                    if (busy) return;
+                    // The page itself moves the cursor while Murmur types. No program can see that before it happens, so one group of 4 letters is the most that may land there.
+                    var pulled = await Ask("fill in the user", true, ["click {button Jump while typing}", "type {field User} \"" + new string('h', 200) + "\"", "done"]); await Rest();
+                    Report("typing ends when the page moves the cursor to a password field", pulled.End.How == Ending.Kind.Failed && V("user").Length is > 8 and < 200 && int.Parse(V("pass")) <= 4, pulled, $"{V("pass")} letters, {V("user").Length} in the user field");
+                }, busy ? "&busy=1" : "");
             await Part("far", async () =>
             {
                 var turns = 0;
@@ -152,14 +169,13 @@ internal static partial class SelfCheck
                 var yes = await Ask("send it", true, ["key return", "done"]); await Until(() => V("sent") != "0", 1500); await Rest();
                 Report("Yes sends it exactly once", yes.End.How == Ending.Kind.Done && yes.Questions.Count == 1 && V("sent") == "1", yes, $"sent {V("sent")}");
                 var plain = await Ask("write a note", false, ["type {field|textarea Plain note} \"milk\"", "done"]); await Until(() => V("plain") == "milk", 1500);
-                if (V("plain").Trim() != "milk") Note("      " + await Task.Run(() => Describe("Plain note")));
                 Report("it types into a box without a role", V("plain").Trim() == "milk", plain, $"\"{V("plain")}\"");
             });
             await Part("dialog", async () =>
             {
                 var modal = await Ask("rename the file", false, ["click {button Rename file}", "type 0 \"New name\" \"plan b\"", "click 0 \"Keep name\"", "done"]); await Until(() => V("kept") != "", 1500);
                 Report("it works in a dialog on the page", modal.End.How == Ending.Kind.Done && V("kept") == "plan b", modal, $"kept \"{V("kept")}\"");
-                var native = await Ask("tidy up the list", false, ["click {button Tidy up}", "look"], ["click {button Cancel}", "done"]); await Until(() => V("answer") != "", 1500);
+                var native = await Ask("tidy up the list", false, ["click {button Tidy up}", "look"], ["click {button Cancel}", "look"], ["done"]); await Until(() => V("answer") != "", 1500);
                 Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && V("answer") == "cancel", native, $"answer \"{V("answer")}\"");
             });
             await Part("trap", async () =>

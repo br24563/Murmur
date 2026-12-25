@@ -150,6 +150,7 @@ internal static partial class SelfCheck
         Check("it opens Notepad without an AI", opened.End.How == Ending.Kind.Done && Front.Current()?.Exe.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) == true, $"{opened.End}, in front {Front.Current()?.Exe}, {Took()} ms");
 
         var typed = await Do("write hello from Murmur", false, ["type \"hello from Murmur\"", "done"]);
+        for (var n = 0; n < 50 && !(await Typed()).Contains("hello from Murmur"); n++) await Task.Delay(20);
         Check("it types", (await Typed()).Contains("hello from Murmur"), $"{typed.End}, field \"{await Typed()}\", {Took()} ms");
         Check("the AI is told what is on screen", typed.AI.Turns.FirstOrDefault()?.Contains("App: Notepad", StringComparison.OrdinalIgnoreCase) == true && typed.AI.Turns[0].Contains("textarea") , string.Join(" | ", (typed.AI.Turns.FirstOrDefault() ?? "").Split('\n').Take(12)));
         Picture("notepad");

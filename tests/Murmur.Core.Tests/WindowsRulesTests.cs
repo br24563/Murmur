@@ -16,10 +16,10 @@ public class WindowsRulesTests
     [Fact] public void AFullOrSilentFieldDoesNotHoldTypingUpForever()
     {
         var full = new TypingLead(); full.Restart(0, 0, 0);
-        Assert.True(full.Behind(64, 10, 100)); Assert.True(full.Behind(64, 10, 800));
-        Assert.False(full.Behind(64, 10, 1000)); Assert.False(full.Behind(900, 10, 1001));
+        Assert.True(full.Behind(64, 10, 100)); Assert.True(full.Behind(64, 10, 2000));
+        Assert.False(full.Behind(64, 10, 2200)); Assert.False(full.Behind(900, 10, 2201));
         var gone = new TypingLead(); gone.Restart(0, 0, 0);
-        Assert.True(gone.Behind(64, null, 100)); Assert.False(gone.Behind(64, null, 1000));
+        Assert.True(gone.Behind(64, null, 100)); Assert.False(gone.Behind(64, null, 2200));
         var silent = new TypingLead(); silent.Restart(0, null, 0); Assert.False(silent.Behind(500, null, 1));
     }
 
@@ -28,4 +28,18 @@ public class WindowsRulesTests
         var lead = new TypingLead(); lead.Restart(0, 0, 0); lead.Restart(40, 500, 0);
         Assert.False(lead.Behind(72, 532, 1)); Assert.True(lead.Behind(104, 532, 2));
     }
+
+    [Fact] public void NextToAPasswordFieldEveryGroupMustArrive()
+    {
+        var lead = new TypingLead { Strict = true }; lead.Restart(0, 0, 0); Assert.False(lead.Lost);
+        Assert.False(lead.Behind(4, 4, 10)); Assert.True(lead.Behind(8, 7, 20)); Assert.False(lead.Lost);
+        Assert.False(lead.Behind(8, 7, 2100)); Assert.True(lead.Lost);           // the letters went somewhere else
+        lead.Restart(0, null, 0); Assert.True(lead.Lost);
+    }
+
+    [Theory]
+    [InlineData("tab", true)] [InlineData("shift+tab", true)] [InlineData("return", true)] [InlineData("escape", true)] [InlineData("space", true)] [InlineData("f6", true)]
+    [InlineData("ctrl+tab", true)] [InlineData("ctrl+l", true)] [InlineData("alt+d", true)] [InlineData("ctrl+f", true)] [InlineData("alt+left", true)]
+    [InlineData("ctrl+a", false)] [InlineData("end", false)] [InlineData("ctrl+shift+left", false)] [InlineData("x", false)] [InlineData("delete", false)]
+    public void KeysThatCanMoveTheCursor(string keys, bool moves) => Assert.Equal(moves, Cursor.Moves(keys.Split('+')));
 }

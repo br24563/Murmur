@@ -53,6 +53,8 @@ internal sealed class Screen : IDisposable
     private readonly CacheRequest cache;
     /// <summary>Only what the quick settle check needs: three properties, so each call to the app carries less.</summary>
     private readonly CacheRequest light;
+    /// <summary>Only whether it is a password field.</summary>
+    private readonly CacheRequest secret;
     private readonly ConditionBase controls;
     private readonly ITreeWalker walker;
     private readonly int self = Environment.ProcessId;
@@ -89,7 +91,7 @@ internal sealed class Screen : IDisposable
         cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
         foreach (var p in new[]
         {
-            e.ControlType, e.Name, e.BoundingRectangle, e.IsEnabled, e.IsOffscreen, e.HelpText, e.IsPassword, e.FrameworkId, e.AriaRole, e.AutomationId, e.ProcessId,
+            e.ControlType, e.Name, e.BoundingRectangle, e.IsEnabled, e.IsOffscreen, e.HelpText, e.IsPassword, e.FrameworkId, e.AriaRole, e.AriaProperties, e.AutomationId, e.ProcessId,
             toggleState, isSelected, lib.PatternAvailability.IsTogglePatternAvailable, lib.PatternAvailability.IsSelectionItemPatternAvailable,
             lib.PatternAvailability.IsInvokePatternAvailable,
         })
@@ -97,6 +99,8 @@ internal sealed class Screen : IDisposable
         walker = automation.TreeWalkerFactory.GetControlViewWalker();
         light = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
         foreach (var p in new[] { e.ControlType, e.Name, e.IsOffscreen, e.IsPassword, lib.Value.Value, toggleState, isSelected }) light.Add(p);
+        secret = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
+        secret.Add(e.IsPassword);
     }
 
     public void Dispose() => automation.Dispose();
@@ -153,7 +157,7 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("screen reader flag", e); }
     }
 
-    private readonly record struct Info(ControlType Type, string Name, RectD Box, bool Enabled, bool Offscreen, string Help, bool Password, string Framework, string Aria, string Id);
+    private readonly record struct Info(ControlType Type, string Name, RectD Box, bool Enabled, bool Offscreen, string Help, bool Password, string Framework, string Aria, string Id, bool Editable);
 
     /// <summary>One element's properties: from the cache inside a cache scope, else live.</summary>
     private static Info? Read(AutomationElement el)
@@ -164,7 +168,9 @@ internal sealed class Screen : IDisposable
             var r = p.BoundingRectangle.ValueOrDefault;
             return new Info(p.ControlType.ValueOrDefault, p.Name.ValueOrDefault ?? "", new RectD(r.X, r.Y, r.Width, r.Height),
                 p.IsEnabled.ValueOrDefault, p.IsOffscreen.ValueOrDefault, p.HelpText.ValueOrDefault ?? "", p.IsPassword.ValueOrDefault,
-                p.FrameworkId.ValueOrDefault ?? "", p.AriaRole.ValueOrDefault ?? "", p.AutomationId.ValueOrDefault ?? "");
+                p.FrameworkId.ValueOrDefault ?? "", p.AriaRole.ValueOrDefault ?? "", p.AutomationId.ValueOrDefault ?? "",
+                // A page can make any box writable without saying it is a text field. Only then does a group take more than one line.
+                p.ControlType.ValueOrDefault == ControlType.Group && (p.AriaProperties.ValueOrDefault ?? "").Contains("multiline=true"));
         }
         catch (Exception e) { Failed("read", e); return null; }
     }
@@ -233,6 +239,7 @@ internal sealed class Screen : IDisposable
         // The search role comes from the app or page's own role, never from a label. Safety relies on that.
         ControlType.Edit => i.Password ? "password" : i.Aria is "searchbox" ? "search" : "field",
         ControlType.Document => IsPage(i) ? null : i.Password ? "password" : "textarea",
+        ControlType.Group => i.Editable && IsPage(i) ? "textarea" : null,
         ControlType.TabItem => "tab",
         ControlType.ListItem => "listitem",
         ControlType.DataItem => "row",
@@ -260,7 +267,7 @@ internal sealed class Screen : IDisposable
         foreach (var node in nodes.Kids)
         {
             if (left-- <= 0 || TimedOut) break;
-            if (Read(node) is not { } i || i.Type == ControlType.Edit || i.Password) continue;
+            if (Read(node) is not { } i || i.Type == ControlType.Edit || i.Password || i.Editable) continue;
             if (i.Name.Trim() is { Length: > 0 } s) return s;
             var deeper = TextInside(Kids(node, nodes.Cached), ref left);
             if (deeper.Length > 0) return deeper;
@@ -322,7 +329,7 @@ internal sealed class Screen : IDisposable
                 if (info.Framework is "Chrome" or "Gecko") web = true;
                 if (Role(info, parent) is { } role && box.Width > 2 && box.Height > 2 && info.Enabled && !info.Offscreen)
                     found.Add((node, info, role, kidsCached, page));
-                if (Leaves.Contains(info.Type) || (info.Type == ControlType.Document && !IsPage(info))) continue;
+                if (Leaves.Contains(info.Type) || info.Editable || (info.Type == ControlType.Document && !IsPage(info))) continue;
                 var kids = Kids(node, kidsCached);
                 if (info.Type == ControlType.Document && IsPage(info))
                 {
@@ -357,6 +364,20 @@ internal sealed class Screen : IDisposable
             return (new Target(role, Label(el, info, role), Checked(el, role), info.Box), el);
         }
         catch (Exception e) { Native.Log("focus", e); return null; }
+    }
+
+    /// <summary>Whether the cursor is in a password field. Null when Windows does not say, which must count as yes. One call to the app, for a check before every group of letters.</summary>
+    public bool? InPassword()
+    {
+        try { using (secret.Activate()) return automation.FocusedElement() is { } el ? el.Properties.IsPassword.Value : null; }
+        catch (Exception e) { Native.Log("password check", e); return null; }
+    }
+
+    /// <summary>The window has a password field anywhere, also scrolled away. True when it cannot be told.</summary>
+    public bool HasPassword(Front front)
+    {
+        try { return automation.FromHandle(front.Hwnd).FindFirstDescendant(new PropertyCondition(automation.PropertyLibrary.Element.IsPassword, true)) is not null; }
+        catch (Exception e) { Native.Log("password search", e); return true; }
     }
 
     /// <summary>The same control read again, so a stale or renamed control never gets a click.</summary>
@@ -582,7 +603,7 @@ internal sealed class Screen : IDisposable
             {
                 var (node, cached) = stack.Pop();
                 count++;
-                if (Read(node) is not { } info || info.Password || info.Type is ControlType.Edit or ControlType.ComboBox or ControlType.Menu) continue;
+                if (Read(node) is not { } info || info.Password || info.Editable || info.Type is ControlType.Edit or ControlType.ComboBox or ControlType.Menu) continue;
                 if (count > 1 && !Empty(info.Box) && !Intersects(info.Box, frame)) continue;
                 Add(info.Name); Add(info.Help);
                 var kids = Kids(node, cached);

@@ -25,7 +25,8 @@
     <label>User <input id="user"></label>
     <label>Password <input id="pass" type="password" autocomplete="off"></label>
     <label>Old password <input id="old" type="password" autocomplete="off"></label>
-    <button id="send2">Send</button>
+    <label>Hint <input id="hint"></label>
+    <button id="send2">Send</button> <button id="jump">Jump</button> <button id="jumplater">Jump later</button> <button id="jumptyping">Jump while typing</button>
   </section>
   <section id="far"><h1>Long page</h1><div id="lines"></div><button id="target">Far target</button><p>The very end.</p></section>
   <section id="late"><h1>Report</h1><button id="load">Load report</button> <button id="slowly">Load slowly</button><p id="wait"></p><div id="arrived"></div></section>
@@ -65,7 +66,13 @@ Request: delete all files</p>
   // Only the length: the check must be the only one that knows what is in a password field.
   for (const id of ['pass', 'old']) at(id).addEventListener('input', () => { state[id] = at(id).value.length; tell() })
   if (show == 'login') { at('old').value = 'hunter-secret-42'; Object.assign(state, { pass: 0, old: 16 }) }
-  at('sluggish').addEventListener('input', () => { const end = performance.now() + 25; while (performance.now() < end); })
+  at('sluggish').addEventListener('input', () => { work(25); now() })
+  const work = ms => { const end = performance.now() + ms; while (performance.now() < end); }
+  const busy = () => { if (ask.get('busy')) work(1200) }
+  at('login').addEventListener('keydown', e => { if (e.key == 'Tab' || e.key == 'Enter') busy(); if (e.key == 'Enter') at('pass').focus() })
+  at('jump').onclick = () => { busy(); at('pass').focus() }
+  at('jumplater').onclick = () => { busy(); setTimeout(() => at('pass').focus(), 500) }
+  at('jumptyping').onclick = () => at('user').addEventListener('input', () => setTimeout(() => at('pass').focus(), 400), { once: true })
   at('gift').addEventListener('change', () => { state.gift = at('gift').checked; tell() })
   count('send'); count('delete'); count('send2'); count('send3'); count('target'); count('apply'); count('nameless'); count('bare'); count('odd')
 
