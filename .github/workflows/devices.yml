@@ -1,7 +1,7 @@
 name: Check keys, microphone and bar
 on:
   push:
-    branches: [main]
+    branches: ["work/throwaway-tray-on-ui"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -11,9 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        n: [1, 2, 3]
+        chip: [win-x64, win-arm64]
         include:
-          - { machine: windows-latest, chip: win-x64 }
-          - { machine: windows-11-arm, chip: win-arm64 }
+          - { chip: win-x64, machine: windows-latest }
+          - { chip: win-arm64, machine: windows-11-arm }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 12
     steps:

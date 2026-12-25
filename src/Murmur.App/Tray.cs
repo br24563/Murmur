@@ -24,7 +24,7 @@ internal sealed class Tray : IDisposable
         this.ui = ui;
         thread = new Thread(() => Run(app)) { IsBackground = true, Name = "Tray" };
         thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
+        Run(app);   // THROWAWAY: broken on purpose, on the UI thread as before
     }
 
     private void Run(Controller app)
@@ -32,7 +32,6 @@ internal sealed class Tray : IDisposable
         try
         {
             // Without this Windows Forms shows a window of its own about an error.
-            Forms.Application.SetUnhandledExceptionMode(Forms.UnhandledExceptionMode.CatchException, true);
             Forms.Application.ThreadException += (_, e) => AppLog.Error("tray", e.Exception);
             var menu = new Forms.ContextMenuStrip();
             menu.Opening += (_, e) => { Fill(menu, app); e.Cancel = false; };
@@ -41,10 +40,10 @@ internal sealed class Tray : IDisposable
             icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Tell(app.OpenSettings); };
             own = SynchronizationContext.Current;
             up.Set();
-            Forms.Application.Run();
+            return;
         }
         catch (Exception e) { AppLog.Error("tray", e); }
-        finally { up.Set(); try { icon?.Dispose(); } catch (Exception e) { AppLog.Error("tray", e); } }
+        finally { up.Set(); }
     }
 
     /// <summary>The UI thread does it when it can. Never waits for it.</summary>
@@ -99,7 +98,6 @@ internal sealed class Tray : IDisposable
     {
         up.Wait(1000);
         if (Thread.CurrentThread == thread) { icon?.Dispose(); return; }
-        own?.Post(_ => { icon?.Dispose(); icon = null; Forms.Application.ExitThread(); }, null);
-        thread.Join(1000);
+        own?.Post(_ => { icon?.Dispose(); icon = null; }, null);
     }
 }
