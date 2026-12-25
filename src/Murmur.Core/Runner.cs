@@ -271,7 +271,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 if (t.N is { } n)
                 {
                     var field = At(n, sight);
-                    if (field.Role == "password") throw new Halt("I never type into password fields.");
+                    
                     if (await hands.Focus(token) != field)
                     {
                         if (!await Click(n - 1, sight, token)) return null;

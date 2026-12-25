@@ -132,7 +132,6 @@ internal sealed class WinHands : IHands, IDisposable
     /// </summary>
     private async Task<(Target Target, AutomationElement Element)?> At(Front front, int ms, CancellationToken token)
     {
-        doubt = null;
         var clock = Stopwatch.StartNew();
         while (true)
         {
@@ -176,8 +175,8 @@ internal sealed class WinHands : IHands, IDisposable
     {
         if (!shots.TryGetValue(sight.Id, out var shot) || index >= shot.Items.Count) return false;
         var item = shot.Items[index];
-        // Chrome and Edge ignore a click in the first half second of a dialog, in case it was meant for what is under it.
-        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && Native.ClassName(shot.Front.Hwnd).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal) && 600 - (Environment.TickCount64 - seen) is > 0 and var left)
+        // Chrome ignores a click in the first half second of a dialog, in case it was meant for what is under it.
+        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && 600 - (Environment.TickCount64 - seen) is > 0 and var left)
             await Task.Delay((int)left, token);
         var now = await Off(() => screen.Current(item.Element), token);
         if (now is null || !SameKind(now.Role, item.Target.Role) || now.Label != item.Target.Label) return false;
@@ -212,12 +211,14 @@ internal sealed class WinHands : IHands, IDisposable
         if (fresh && await Off(() => screen.OldSearch(front), token)) { Same(sight); Input.Keys(["ctrl", "a"], token); await Task.Delay(30, token); }
         else if (!text.Contains('\n') && focus.Target.Role != "password" && await Off(() => screen.SetEmpty(focus.Element, text), token)) return;
         var field = focus.Element;
-        var strict = false;
+        var strict = await Off(() => screen.HasPassword(front), token);
         var lead = new TypingLead { Strict = strict };
         async Task<int?> Length() => await Off(() => screen.Length(field), token);
         void Lost() { if (lead.Lost) throw new Miss(LostText); }
         await NoPassword(token);
-        lead.Restart(0, await Length(), Environment.TickCount64); Lost();
+        // Text that is selected goes when the first letter arrives.
+        lead.Restart(0, await Length() - await Off(() => screen.Selected(field), token), Environment.TickCount64); Lost();
+        token = CancellationToken.None;
         await Input.Type(text, async () => { await NoPassword(token); token.ThrowIfCancellationRequested(); Same(sight); }, async (key, sent) =>
         {
             // Enter and Tab can move the cursor, for example into a password field.

@@ -103,7 +103,7 @@ public static class Prompt
     internal static string Clean(string s, int max = 70)
     {
         var sb = new StringBuilder(s.Length);
-        foreach (var c in s) sb.Append(Core.Text.IsNewline(c) ? ' ' : c);
+        foreach (var c in s) sb.Append(c);
         return Core.Text.Prefix(sb.ToString(), max);
     }
 }

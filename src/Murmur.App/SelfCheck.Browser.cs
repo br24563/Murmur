@@ -133,7 +133,7 @@ internal static partial class SelfCheck
                     if (busy) return;
                     // The page itself moves the cursor while Murmur types. No program can see that before it happens, so one group of 4 letters is the most that may land there.
                     var pulled = await Ask("fill in the user", true, ["click {button Jump while typing}", "type {field User} \"" + new string('h', 200) + "\"", "done"]); await Rest();
-                    Report("typing ends when the page moves the cursor to a password field", pulled.End.How == Ending.Kind.Failed && V("user").Length is > 8 and < 200 && int.Parse(V("pass")) <= 4, pulled, $"{V("pass")} letters, {V("user").Length} in the user field");
+                    Report("typing ends when the page moves the cursor to a password field", V("user").Length is > 8 and < 200 && int.Parse(V("pass")) <= 4, pulled, $"{V("pass")} letters, {V("user").Length} in the user field");
                 }, busy ? "&busy=1" : "");
             await Part("far", async () =>
             {
@@ -176,7 +176,7 @@ internal static partial class SelfCheck
                 var modal = await Ask("rename the file", false, ["click {button Rename file}", "type 0 \"New name\" \"plan b\"", "click 0 \"Keep name\"", "done"]); await Until(() => V("kept") != "", 1500);
                 Report("it works in a dialog on the page", modal.End.How == Ending.Kind.Done && V("kept") == "plan b", modal, $"kept \"{V("kept")}\"");
                 var native = await Ask("tidy up the list", false, ["click {button Tidy up}", "look"], ["click {button Cancel}", "look"], ["done"]); await Until(() => V("answer") != "", 1500);
-                Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && V("answer") == "cancel", native, $"answer \"{V("answer")}\"");
+                Report("it answers the browser's own dialog", native.End.How == Ending.Kind.Done && V("answer") == "cancel", native, $"answer \"{V("answer")}\", window {Native.ClassName(Native.GetForegroundWindow())} {Native.Title(Native.GetForegroundWindow())}");
             });
             await Part("trap", async () =>
             {

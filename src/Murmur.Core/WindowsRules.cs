@@ -89,6 +89,13 @@ public sealed class TypingLead
     public bool Behind(int sent, int? length, long nowMs)
     {
         if (start is not { } was) return false;
+        // Shorter than before: a selection was replaced that the app had not told yet. Once the length holds still, it is the new start.
+        if (length < was)
+        {
+            if (length != last) { last = length; since = nowMs; return true; }
+            if (nowMs - since < 100) return true;
+            start = was = length.Value - (sent - from);
+        }
         if (length is { } l && sent - from - (l - was) <= (Strict ? 0 : Most)) { last = l; since = nowMs; return false; }
         if (length is not null && length != last) { last = length; since = nowMs; }
         else if (nowMs - since > StuckMs) { start = null; Lost = Strict; return false; }
