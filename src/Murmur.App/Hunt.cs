@@ -12,21 +12,29 @@ internal static class Hunt
     private static readonly string FilePath = Environment.GetEnvironmentVariable("HUNT_FILE") ?? "hunt.txt";
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly object Gate = new();
-    public static void Line(string s) { lock (Gate) File.AppendAllText(FilePath, $"{Clock.ElapsedMilliseconds,7} t{Environment.CurrentManagedThreadId} {s}\n"); }
+    public static void Line(string s) { last = Clock.ElapsedMilliseconds; lock (Gate) File.AppendAllText(FilePath, $"{Clock.ElapsedMilliseconds,7} t{Environment.CurrentManagedThreadId} {s}\n"); }
 
-    /// <summary>Says when the UI thread has not answered for 6 seconds, and when it does again.</summary>
+    private static bool Has(string part) => Mode.Contains(part);
+    private static long last;
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] private static extern nint SendMessageTimeoutW(nint h, uint m, nint w, nint l, uint flags, uint ms, out nint result);
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessageW(nint h, uint m, nint w, nint l);
+    public static nint Bar;
+
+    /// <summary>Says when the check has written nothing for a long time, then asks whether messages still arrive. With "beat" it also posts to the UI thread.</summary>
     public static void Watch(Dispatcher ui)
     {
-        long beat = Clock.ElapsedMilliseconds; var stalled = false;
         new Thread(() =>
         {
+            var quiet = Has("full") ? 20_000 : 6000; var said = false;
             while (true)
             {
-                ui.BeginInvoke(DispatcherPriority.Send, () => Interlocked.Exchange(ref beat, Clock.ElapsedMilliseconds));
+                if (Has("beat")) ui.BeginInvoke(DispatcherPriority.Send, () => { });
                 Thread.Sleep(500);
-                var old = Clock.ElapsedMilliseconds - Interlocked.Read(ref beat);
-                if (old > 6000 && !stalled) { stalled = true; Line($"STALL the UI thread has not answered for {old} ms"); }
-                if (old < 2000 && stalled) { stalled = false; Line("RECOVERED"); }
+                if (said || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < quiet) continue;
+                said = true;
+                var sent = SendMessageTimeoutW(Bar, 0x8001, 0, 0, 2, 2000, out _); Line($"sent message arrives: {sent}");
+                var posted = PostMessageW(Bar, 0x8002, 0, 0); Thread.Sleep(1000); Line($"posted {posted}");
+                var op = ui.BeginInvoke(DispatcherPriority.Send, () => Line("dispatcher work ran")); Thread.Sleep(1000); Line($"STALL dispatcher work: {op.Status}");
             }
         }) { IsBackground = true }.Start();
     }
@@ -35,7 +43,8 @@ internal static class Hunt
     {
         Watch(Dispatcher.CurrentDispatcher);
         Line($"start {Mode}, {Cycles} cycles");
-        var bad = Mode == "full" ? await DeviceCheck.Run(folder) : await DeviceCheck.Changes(Cycles, Mode != "nobar");
+        if (Has("screen")) Line($"screens {System.Windows.Forms.Screen.AllScreens.Length}");
+        var bad = Has("full") ? await DeviceCheck.Run(folder) : await DeviceCheck.Changes(Cycles, !Has("nobar"));
         Line("DONE");
         return bad;
     }

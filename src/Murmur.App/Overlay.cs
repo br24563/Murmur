@@ -163,9 +163,10 @@ internal sealed class Overlay : Window
     /// <summary>WPF resizes the window itself when it moves to a screen with another scale. Put it back afterwards.</summary>
     private nint OnMessage(nint h, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if (msg is 0x8001 or 0x8002) Hunt.Line($"probe {msg:x}");
         if (msg == WM_DPICHANGED) Dispatcher.BeginInvoke(() => { if (last is { } a) Place(a, true); });
         // A screen came, went or changed, or the taskbar did: the place chosen before may be off the screen now.
-        if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && (int)wParam == SPI_SETWORKAREA)) { Hunt.Line($"message {msg:x}"); if (Hunt.Mode != "nohook") Dispatcher.BeginInvoke(() => { Hunt.Line("place"); locked = null; if (IsVisible && shown is { } e) Show(e); Hunt.Line("placed"); }); }
+        if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && (int)wParam == SPI_SETWORKAREA)) { Hunt.Line($"message {msg:x}"); if (!Hunt.Mode.Contains("nohook")) Dispatcher.BeginInvoke(() => { Hunt.Line("place"); locked = null; if (IsVisible && shown is { } e) Show(e); Hunt.Line("placed"); }); }
         return 0;
     }
 

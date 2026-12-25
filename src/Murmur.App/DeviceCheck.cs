@@ -44,7 +44,7 @@ internal static class DeviceCheck
         void Note(string line) { log.Add(line); File.WriteAllLines(Path.Combine(folder, "devices.txt"), log); }
         void Check(string what, bool ok, string detail) { if (!ok) failed++; Note($"{(ok ? "PASS" : "FAIL")}  {what}: {detail}"); }
         async Task Part(string name, Func<Task> run) { try { await run(); } catch (Exception e) { Check(name, false, e.ToString()); } }
-        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {System.Windows.Forms.Screen.AllScreens.Length} screen(s)");
+        Note($"{Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {(Hunt.Mode.Contains("nolist") ? 0 : System.Windows.Forms.Screen.AllScreens.Length)} screen(s)");
 
         await Part("sizes", () =>
         {
@@ -182,7 +182,7 @@ internal static class DeviceCheck
         Whole("a long command shows to its end", "Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", 16)) + "the end", normal, 96);
         Whole("a very long one can be scrolled", "Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", 120)) + "the end", normal, 96);
 
-        bar.Away(false); bar.Show(new("Working", Running: true)); await Task.Delay(300);
+        bar.Away(false); bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
@@ -208,7 +208,7 @@ internal static class DeviceCheck
     /// <summary>Only the screen changes, as Bar does them.</summary>
     internal static async Task<int> Changes(int cycles, bool shown)
     {
-        var bar = new Overlay(); if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300);
+        var bar = new Overlay(); if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
