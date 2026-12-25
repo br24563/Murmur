@@ -39,6 +39,11 @@ internal static class DeviceCheck
 
     public static async Task<int> Run(string folder)
     {
+        if (Environment.GetEnvironmentVariable("RARE") is { Length: > 0 } rare)
+        {
+            Rare.Resize = small => Resize(small ? new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Fields = 0x80000 | 0x100000, Width = 800, Height = 600 } : null).GetAwaiter().GetResult();
+            return await Rare.Run(rare, 40);
+        }
         Directory.CreateDirectory(folder);
         var log = new List<string>(); var failed = 0;
         void Note(string line) { lock (log) { log.Add(line); File.WriteAllLines(Path.Combine(folder, "devices.txt"), log); } }
