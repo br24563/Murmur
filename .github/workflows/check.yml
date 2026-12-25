@@ -11,8 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [notepad, windows, edge, chrome, speed]
-    name: windows (${{ matrix.part }})
+        part: [chrome]
+        wait: [0, 1]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: chrome wait ${{ matrix.wait }} n ${{ matrix.n }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -35,6 +37,7 @@ jobs:
         shell: pwsh
         env:
           MURMUR_CHECK_PART: ${{ matrix.part }}
+          MURMUR_TAB_WAIT: ${{ matrix.wait }}
         run: |
           New-Item -ItemType Directory -Force out/check | Out-Null
           if ($env:MURMUR_CHECK_PART -in 'notepad', 'speed') {
@@ -70,5 +73,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: what-the-check-saw-${{ matrix.part }}
+          name: saw-${{ matrix.wait }}-${{ matrix.n }}
           path: out/check

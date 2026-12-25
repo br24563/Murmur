@@ -59,6 +59,7 @@
   <section id="icons"><h1>Tools</h1><div class="icon" id="nameless" role="button" tabindex="0"></div><div class="icon" id="bare" style="background:#c63"></div></section>
 </main>
 <script>
+  document.title = `Murmur test page ${new URLSearchParams(location.search).get('run')}`
   const ask = new URLSearchParams(location.search), show = ask.get('show') || 'form', run = ask.get('run') || '0'
   const at = id => document.getElementById(id), state = { ready: 1 }
   let order = 0, waiting = 0

@@ -70,6 +70,10 @@ internal static partial class SelfCheck
             foreach (var a in new[] { "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--start-maximized", $"http://localhost:{server.Port}/?show={part}&run={run}{more}" }) start.ArgumentList.Add(a);
             var p = Process.Start(start); first ??= p;
             if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
+            var c0 = Stopwatch.StartNew(); var mine = $"Murmur test page {run} ";
+            bool Here() => (Native.Title(Native.GetForegroundWindow()) + " ").Contains(mine);
+            var at = Here(); if (Environment.GetEnvironmentVariable("MURMUR_TAB_WAIT") == "1") await Until(Here, 5000);
+            Note($"TAB   {name} {part} {run}: title there at once {at}, after {c0.ElapsedMilliseconds} ms {Here()}, title \"{Native.Title(Native.GetForegroundWindow())}\"");
         }
         async Task<Did> Ask(string words, bool yes, params string[][] answers) => Keep(await Do(words, yes, answers));
         Did Keep(Did did) { told.AddRange(did.AI.Turns); told.AddRange(did.Questions); return did; }
@@ -126,6 +130,7 @@ internal static partial class SelfCheck
                     })
                     {
                         var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
+                        if (how == "Tab in the text") Note($"OLD   new page user \"{V("user")}\", page before it user \"{server.Value($"{run - 1}login", "user")}\"");
                         Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
                     }
                     var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);
