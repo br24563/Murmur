@@ -163,12 +163,19 @@ internal sealed class Overlay : Window
     /// <summary>WPF resizes the window itself when it moves to a screen with another scale. Put it back afterwards.</summary>
     private nint OnMessage(nint h, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if (Hunt.Fixed && (msg is WM_DISPLAYCHANGE or WM_SETTINGCHANGE or 0x15 or 0x31A)) Stir();
         Hunt.Saw("s", msg);
         if (msg is 0x8001 or 0x8002) Hunt.Line($"probe {msg:x}");
         if (msg == WM_DPICHANGED) Dispatcher.BeginInvoke(() => { if (last is { } a) Place(a, true); });
         // A screen came, went or changed, or the taskbar did: the place chosen before may be off the screen now.
         if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && (int)wParam == SPI_SETWORKAREA)) { Hunt.Line($"message {msg:x}"); if (!Hunt.Mode.Contains("nohook")) Dispatcher.BeginInvoke(() => { Hunt.Line("place"); locked = null; if (IsVisible && shown is { } e) Show(e); Hunt.Line("placed"); }); }
         return 0;
+    }
+
+    private static void Stir()
+    {
+        var me = GetCurrentThreadId();
+        _ = Task.Run(async () => { foreach (var ms in new[] { 50, 200, 750, 2000 }) { await Task.Delay(ms); PostThreadMessageW(me, 0, 0, 0); } });
     }
 
     /// <summary>Click-through unless it asks a question. Never activates, never shows in Alt+Tab.</summary>

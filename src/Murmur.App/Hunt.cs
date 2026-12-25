@@ -29,19 +29,13 @@ internal static class Hunt
     {
         new Thread(() =>
         {
-            var said = false;
+            
             while (true)
             {
                 if (Has("beat")) ui.BeginInvoke(DispatcherPriority.Send, () => { });
                 Thread.Sleep(500);
-                if (said || !changing || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < 4000) continue;
-                said = true;
-                object? F(string n) => typeof(Dispatcher).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(ui);
-                Line($"posted type {F("_postedProcessingType")}, disabled {F("_disableProcessingCount")}, waiting work {F("_hooks") is not null}, frames {F("_frameDepth")}, hung {IsHungAppWindow(Bar)}");
-                lock (Ring) Line("last messages: " + string.Join(" ", Ring));
-                var sent = SendMessageTimeoutW(Bar, 0x8001, 0, 0, 2, 2000, out _); Line($"sent message arrives: {sent}");
-                var posted = PostMessageW(Bar, 0x8002, 0, 0); Thread.Sleep(1000); Line($"posted {posted}");
-                var op = ui.BeginInvoke(DispatcherPriority.Send, () => Line("dispatcher work ran")); Thread.Sleep(1000); Line($"STALL dispatcher work: {op.Status}");
+                if (!changing || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < 4000) continue;
+                Line("STALL"); SendMessageTimeoutW(Bar, 0x8001, 0, 0, 2, 2000, out _);
             }
         }) { IsBackground = true }.Start();
     }
@@ -60,6 +54,13 @@ internal static class Hunt
             }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint action, uint param, nint value, uint ini);
+    /// <summary>What Murmur does for browsers when a request starts and ends.</summary>
+    public static async Task Settings(int count)
+    {
+        for (var n = 0; n < count; n++) { Line("before setting"); await Task.Run(() => SystemParametersInfoW(0x47, (uint)(n % 2 == 0 ? 1 : 0), 0, 2)); Line("after change (setting)"); await Task.Delay(400); Line("waited back"); }
+    }
+    public static bool Fixed => Has("fix");
     private static Tray? tray;
     public static async Task<int> Run(string folder)
     {

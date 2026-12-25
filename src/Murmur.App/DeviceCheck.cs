@@ -194,12 +194,14 @@ internal static class DeviceCheck
         if (other.Height == 0) note("NOT TESTED  a screen that changes size: this one has only one");
         else
         {
+            if (Hunt.Mode.Contains("setting")) await Hunt.Settings(60);
+            else for (var round = 0; round < (Hunt.Mode.Contains("cyc") ? 12 : 1); round++) {
             other.Fields = 0x80000 | 0x100000;
             if (Hunt.Mode.Contains("full")) Hunt.Listeners("at change");
             Hunt.Line("before change"); var changed = ChangeDisplaySettingsW(ref other, 0); Hunt.Line("after change"); await Task.Delay(1500);
             Hunt.Line("waited"); var work = WorkArea(0); Hunt.Line("work area"); var at = Rect(new System.Windows.Interop.WindowInteropHelper(bar).Handle); Hunt.Line("rect");
             check("the bar follows when the screen changes", changed == 0 && at.Bottom == work.Bottom && at.Right - at.Left == work.Right - work.Left, $"changed to {other.Width}x{other.Height} ({changed}), work area ends at {work.Bottom}, bar at {at.Bottom}");
-            Hunt.Line("before back"); DisplayBack(0, 0); Hunt.Line("after back"); await Task.Delay(1500); Hunt.Line("waited back");
+            Hunt.Line("before back"); DisplayBack(0, 0); Hunt.Line("after back"); await Task.Delay(1500); Hunt.Line("waited back"); }
         }
 
         var me = GetCurrentProcess(); var (gdi, user) = (GetGuiResources(me, 0), GetGuiResources(me, 1));
