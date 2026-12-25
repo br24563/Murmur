@@ -6,12 +6,13 @@ using System.Windows.Media;
 
 namespace Murmur.App;
 
-/// <summary>One simple page: speech, the AI, the Gemini key, the talk key and the microphone.</summary>
+/// <summary>One simple page: speech, the AI, the Gemini key, the talk key, the microphone and starting with Windows.</summary>
 internal sealed class SettingsWindow : Window
 {
     private readonly Controller app;
     private readonly Dictionary<Choice, (RadioButton Pick, TextBlock State, TextBox Help)> rows = [];
-    private readonly TextBlock keyNote = Text(""), trouble = Text("", Look.Warn);
+    private readonly TextBlock keyNote = Text(""), trouble = Text("", Look.Warn), startNote = Text("");
+    private readonly CheckBox start = new() { Content = "Start Murmur when I sign in to Windows", Foreground = Look.Ink, Margin = new(0, 3, 0, 3) };
     // A text box, so a link in it can be copied.
     private readonly TextBox speechState = Copyable(new(0, 2, 0, 6));
     private readonly ProgressBar bar = new() { Height = 6, Maximum = 1, Margin = new(0, 8, 0, 0), Foreground = Look.Accent, Background = Look.Line, BorderThickness = new(0) };
@@ -64,6 +65,9 @@ internal sealed class SettingsWindow : Window
         page.Children.Add(Card("Hold to talk", Text("If nothing happens when you hold it, another app may use that key. Pick another one. Murmur stays by the clock when you close this window.", Look.Soft), talk));
         page.Children.Add(Card("Microphone", microphone));
         _ = Microphones(microphone);
+        page.Children.Add(Card("Start with Windows", Text("It opens no window then and waits by the clock.", Look.Soft), start, startNote));
+        start.Checked += (_, _) => StartWithWindows(true);
+        start.Unchecked += (_, _) => StartWithWindows(false);
         page.Children.Add(Text("Your request, the names of buttons on screen, and window text when a request needs it go to the AI you chose. Sending, paying and deleting always wait for your Yes.", Look.Soft));
         Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
@@ -91,8 +95,26 @@ internal sealed class SettingsWindow : Window
         place.Content = Pick(found.Select(m => ((string?)m.Id, m.Name)).Prepend((null, "The one Windows uses")), app.Settings.Microphone, app.SetMicrophone);
     }
 
+    private void StartWithWindows(bool on)
+    {
+        // The box also changes when it only shows how things are.
+        if (on == (Startup.Mine.Now == Startup.State.On)) return;
+        var wrong = Startup.Mine.Set(on);
+        ShowStart();
+        if (wrong is not null) Say(startNote, wrong, Look.Warn);
+    }
+
+    /// <summary>From Windows itself: its own Startup apps page may have changed it.</summary>
+    private void ShowStart()
+    {
+        var now = Startup.Mine.Now;
+        start.IsChecked = now == Startup.State.On;
+        Say(startNote, now == Startup.State.OffInWindows ? "It was switched off on the Startup apps page of Windows. Tick the box to turn it on again." : "", Look.Soft);
+    }
+
     public void Refresh()
     {
+        ShowStart();
         Say(trouble, app.HooksProblem ?? "", Look.Warn);
         var now = SpeechSetup.Installing;
         var ready = SpeechSetup.Ready;
