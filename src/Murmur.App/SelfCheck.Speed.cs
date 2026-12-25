@@ -96,6 +96,8 @@ internal static partial class SelfCheck
     private static async Task Speed()
     {
         await FirstLook();
+        await ManyFolders();
+        await OtherPlaces();
         Note($"      recording tail, from its constants: {Mic.ShortestTailMs} to {Mic.TailMs} ms, then the last buffer. There is no microphone here");
         if (Environment.GetEnvironmentVariable("MURMUR_CHECK_SPEECH") is { Length: > 0 } wav && SpeechSetup.Ready)
         {
@@ -194,6 +196,104 @@ internal static partial class SelfCheck
             Check("File Explorer: the first look has the files", without == 0, $"{without} of 6 without; {string.Join(", ", times)}");
         }
         finally { try { Directory.Delete(home, true); } catch (IOException e) { Note("the first look folder stayed: " + e.Message); } }
+    }
+
+    /// <summary>
+    /// Opens many folders the ways an owner does, and compares the first look with what the folder holds. Windows that opened before stay in between, so handles come back
+    /// and File Explorer has old places to show. Prints every opening: the job log may be all there is to read.
+    /// </summary>
+    private static async Task ManyFolders()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "Murmur many folders");
+        if (Directory.Exists(home)) { Skip("File Explorer: many folders", $"{home} is there already"); return; }
+        var (small, big, empty) = (Path.Combine(home, "small"), Path.Combine(home, "big"), Path.Combine(home, "empty"));
+        foreach (var f in new[] { small, big, empty }) Directory.CreateDirectory(f);
+        foreach (var n in new[] { "apple", "banana", "cherry" }) File.WriteAllText(Path.Combine(small, n + ".txt"), n);
+        for (var n = 0; n < 3000; n++) File.WriteAllText(Path.Combine(big, $"file {n:0000}.txt"), "");
+        static string Rows(Sight s) { var r = s.Targets.Where(t => t.Role is "listitem" or "row").Select(t => t.Label).ToList(); return $"{r.Count} rows {string.Join("/", r.Take(2).Select(l => Native.Prefix(l, 12)))}"; }
+        bool Right(string place, Sight s)
+        {
+            var rows = s.Targets.Where(t => t.Role is "listitem" or "row").Select(t => t.Label).ToList();
+            return place == empty ? rows.Count == 0 && s.Targets.Any(t => t.Role == "field") : rows.Count > 0 && rows.All(l => l.StartsWith("file ") == (place == big)) && (place == big || rows.Any(l => l.StartsWith("apple")));
+        }
+        var known = new HashSet<nint>(); var mine = new HashSet<nint>(); var (all, wrong, reused) = (0, 0, 0); var times = new List<double>(); var lines = new List<string>();
+        var ways = new[] { "closed", "closed", "beside", "owner", "closed", "beside", "owner" };
+        var places = new[] { small, big, small, empty, big, "shell:Downloads", small, big, empty, "shell:MyComputerFolder" };
+        var began = Stopwatch.StartNew();
+        try
+        {
+            for (var n = 0; n < 44 && began.ElapsedMilliseconds < 100_000; n++)
+            {
+                var (way, place) = (ways[n % ways.Length], places[n % places.Length]);
+                if (way == "closed" || mine.Count > 3) while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+                var before = Native.GetForegroundWindow();
+                // The owner's own double click does not wait for the window. He speaks once he sees it.
+                if (way == "owner") { Apps.Shell(place); await Until(() => Front.Current() is { } f && f.Hwnd != before, 3000); }
+                else await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
+                var opened = Native.GetForegroundWindow(); var title = Native.Title(opened);
+                var c = Stopwatch.GetTimestamp();
+                var sight = await hands.Look(CancellationToken.None);
+                var ms = Ms(c, Stopwatch.GetTimestamp());
+                var after = Native.GetForegroundWindow(); var old = !known.Add(after); mine.Add(after);
+                var line = $"{n} {way} {Path.GetFileName(place)}: {ms:0} ms, {Rows(sight)}, window {opened:x}{(after == opened ? "" : $" then {after:x}")}{(opened == before ? " SAME AS BEFORE" : "")}{(old ? " known" : "")}, title \"{title}\" then \"{Native.Title(after)}\", address {Address(after)}";
+                var ok = true;
+                if (place.StartsWith(home)) ok = Right(place, sight);
+                else { await Task.Delay(700); var late = await hands.Look(CancellationToken.None); ok = Rows(late) == Rows(sight); if (!ok) line += $", LATER {Rows(late)}"; }
+                all++; if (old) reused++; if (ok) times.Add(ms); else wrong++;
+                if (!ok && place.StartsWith(home))
+                {
+                    var last = "";
+                    for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < 1200;)
+                    {
+                        var look = await hands.Look(CancellationToken.None); var text = $"{Rows(look)} \"{Native.Title(Native.GetForegroundWindow())}\"";
+                        if (text != last) line += $"; +{w.ElapsedMilliseconds} {text}"; last = text;
+                    }
+                }
+                lines.Add((ok ? "      " : "      WRONG ") + line);
+            }
+            Check("File Explorer: the first look shows the folder that was opened", wrong == 0 && all > 0, $"{wrong} of {all} wrong, {reused} in a window handle seen before, {Spread(times)} ms, {began.ElapsedMilliseconds / 1000} s in all");
+            foreach (var l in lines) Note(l);
+        }
+        finally
+        {
+            while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+            try { Directory.Delete(home, true); } catch (IOException e) { Note("the many folders stayed: " + e.Message); }
+        }
+    }
+
+    /// <summary>What File Explorer itself says is open in this window, one for each tab.</summary>
+    private static string Address(nint window)
+    {
+        var all = new List<string>();
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+        for (var n = (int)shell.Windows().Count - 1; n >= 0; n--)
+            try { dynamic w = shell.Windows().Item(n); if ((nint)(long)w.HWND == window) all.Add(((string)w.LocationURL).Split('/')[^1] + "|" + (string)w.LocationName); }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { all.Add(e.GetType().Name); }
+        return all.Count == 0 ? "none" : string.Join(" + ", all);
+    }
+
+    /// <summary>Whether Settings and a browser, which show new pages in the window they have, start with the old page too. Printed, not judged.</summary>
+    private static async Task OtherPlaces()
+    {
+        static string Few(Sight s) => $"{s.Targets.Count} controls, {string.Join("/", s.Targets.Where(t => t.Role is not ("window button" or "menu" or "treeitem" or "tab")).Select(t => Native.Prefix(t.Label, 16)).TakeLast(5))}";
+        async Task Compare(string what, Func<Task> open)
+        {
+            await open();
+            var c = Stopwatch.GetTimestamp();
+            var first = await hands.Look(CancellationToken.None); var ms = Ms(c, Stopwatch.GetTimestamp());
+            await Task.Delay(1500);
+            var late = await hands.Look(CancellationToken.None);
+            Note($"      {what}: {(Few(first) == Few(late) ? "the same as later" : "OTHER THAN LATER")}, {ms:0} ms, \"{Native.Title(Native.GetForegroundWindow())}\" first {Few(first)}; later {Few(late)}");
+        }
+        foreach (var page in new[] { "display", "about", "sound", "display", "about", "sound" })
+            await Compare("Settings " + page, async () => { Apps.Shell("ms-settings:" + page); await Until(() => Front.Current()?.Exe.Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) == true, 4000); });
+        foreach (var p in Process.GetProcessesByName("SystemSettings")) using (p) p.Kill();
+        if (BrowserPath("msedge.exe") is null || Environment.GetEnvironmentVariable("MURMUR_CHECK_PAGE") is not { Length: > 0 } file) return;
+        using var server = new PageServer(file);
+        foreach (var show in new[] { "form", "far", "form", "far", "form", "far" })
+            await Compare("web page " + show, () => hands.OpenPage(new Uri($"http://localhost:{server.Port}/?show={show}&run=9"), CancellationToken.None));
+        if (Front.Current() is { } b && b.Exe.Contains("edge", StringComparison.OrdinalIgnoreCase)) foreach (var p in Process.GetProcessesByName("msedge")) using (p) try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        await Task.Delay(500);
     }
 
     private static bool Loaded(Shot shot) => shot.HasPage;
