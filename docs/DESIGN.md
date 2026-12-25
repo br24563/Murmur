@@ -18,7 +18,7 @@ Usage reporting, eye tracking, a Mac version, spoken replies, self-updating, sev
 | Reading the screen, mouse and keyboard, speech | `Murmur.App/Screen.cs`, `Input.cs`, `Hooks.cs`, `Speech.cs` |
 | Talk key, stopping, questions, the bar | `Murmur.App/Controller.cs`, `Overlay.cs` |
 
-The engine only knows the `IHands` interface, so the tests run it against a pretend PC. `Murmur.exe --check` runs the same engine against real Notepad.
+The engine only knows the `IHands` interface, so the tests run it against a pretend PC. `Murmur.exe --check` runs the same engine against real Edge, Chrome, File Explorer, Calculator, Settings and Notepad.
 
 ## Rules the tests hold
 1. Every step that acts passes `Safety` right before it runs. No path around it.
@@ -41,4 +41,6 @@ The engine only knows the `IHands` interface, so the tests run it against a pret
 `python3 tests/break_rules.py` breaks each safety rule on purpose, in a copy, and shows whether a test notices.
 
 ## ChatGPT through Codex
-Codex is made to run commands, which Murmur must never let it do. Every optional feature is switched off, and Murmur refuses to start it if a known tool stays on. Codex 0.180 still offers its AI an `exec` tool with everything off. On 2026-12-24 a stand-in server asked it to run a command and write a file through that tool: with normal settings both happened, with Murmur's settings Codex answered "code-mode host is disabled" and nothing ran. A new Codex version needs the same check before it is added to `Checked` in `CodexSession.cs`.
+Codex is made to run commands, which Murmur must never let it do. Only the versions in `Checked` in `CodexSession.cs` start. Every feature is switched off, and so are agents, the owner's notify program, MCP servers and project files. If anything stays on that is not on a short list, Murmur refuses to start Codex, and it asks the running program again before each request. If a tool starts anyway, Codex is ended.
+
+Codex still offers its AI some tools with everything off, such as `exec`. `tools/codex-check` proves on Windows that they do nothing: a stand-in server asks the real `codex.exe` for every tool, with Murmur's settings and, as a control, with normal ones. It runs when `CodexSession.cs` changes. A new version is added to `Checked` only after it passes, see `tools/codex-check/RESULTS.md`.
