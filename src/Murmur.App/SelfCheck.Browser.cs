@@ -49,6 +49,13 @@ internal static partial class SelfCheck
         public void Dispose() => web.Close();
     }
 
+    private static string Describe(string name)
+    {
+        using var a = new FlaUI.UIA3.UIA3Automation();
+        var root = a.FromHandle(Front.Current()!.Hwnd);
+        return string.Join(" / ", root.FindAllDescendants(c => c.ByName(name)).Select(e => $"{e.Properties.ControlType.ValueOrDefault} aria {e.Properties.AriaRole.ValueOrDefault} [{e.Properties.AriaProperties.ValueOrDefault}] focusable {e.Properties.IsKeyboardFocusable.ValueOrDefault} value {e.Patterns.Value.IsSupported} readonly {e.Patterns.Value.PatternOrDefault?.IsReadOnly.ValueOrDefault} text {e.Patterns.Text.IsSupported} edit {e.Patterns.TextEdit.IsSupported} parent {e.Parent?.Properties.ControlType.ValueOrDefault}"));
+    }
+
     private static string? BrowserPath(string exe) => new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.LocalApplicationData }
         .Select(f => Path.Combine(Environment.GetFolderPath(f), exe == "chrome.exe" ? @"Google\Chrome\Application\chrome.exe" : @"Microsoft\Edge\Application\msedge.exe")).FirstOrDefault(File.Exists);
 
@@ -118,7 +125,7 @@ internal static partial class SelfCheck
                 await Until(() => V("target") == "1", 1500);
                 Report("scrolling reaches a far button", far.End.How == Ending.Kind.Done && V("target") == "1", far, $"{V("target")} clicks after {turns} looks");
                 Report("a page that moves is not called finished", turns > 2 && !far.AI.Turns.Take(turns - 1).Any(t => t.Contains("did not move")), far, $"{turns} looks");
-                var end = await Ask("go on down", false, ["scroll down 60", "scroll down 60", "look"], ["done"]);
+                var end = await Ask("go on down", false, ["scroll down 60", "scroll down 60", "scroll down 60", "scroll down 60", "look"], ["done"]);
                 Report("the end of a page is noticed", end.AI.Turns.Last().Contains("did not move"), end, "nothing");
             });
             await Part("late", async () =>
@@ -145,6 +152,7 @@ internal static partial class SelfCheck
                 var yes = await Ask("send it", true, ["key return", "done"]); await Until(() => V("sent") != "0", 1500); await Rest();
                 Report("Yes sends it exactly once", yes.End.How == Ending.Kind.Done && yes.Questions.Count == 1 && V("sent") == "1", yes, $"sent {V("sent")}");
                 var plain = await Ask("write a note", false, ["type {field|textarea Plain note} \"milk\"", "done"]); await Until(() => V("plain") == "milk", 1500);
+                if (V("plain").Trim() != "milk") Note("      " + await Task.Run(() => Describe("Plain note")));
                 Report("it types into a box without a role", V("plain").Trim() == "milk", plain, $"\"{V("plain")}\"");
             });
             await Part("dialog", async () =>
@@ -183,6 +191,25 @@ internal static partial class SelfCheck
                 await Task.Delay(150); var soon = V("notes").Length;
                 await Task.Delay(1000); var end = V("notes").Length;
                 Report("stopping stops typing", began && did.End.How == Ending.Kind.Stopped && end < 2000 && end - soon <= 60, did, $"{soon} then {end} of 3000 letters");
+            });
+            // Each letter keeps this page busy for 25 ms, so the browser gets them much faster than the page can take them.
+            await Part("slow", async () =>
+            {
+                using var stop = new CancellationTokenSource();
+                var typing = Do("type a lot", false, new Script(["type {field|textarea Slow notes} \"" + new string('x', 1500) + "\"", "done"]), stop.Token);
+                await Until(() => V("sluggish").Length > 20, 10000); await Task.Delay(2000);
+                stop.Cancel();
+                var did = await typing;
+                await Task.Delay(100); var soon = V("sluggish").Length;
+                await Task.Delay(4000); var end = V("sluggish").Length;
+                Report("stopping stops typing on a slow page", did.End.How == Ending.Kind.Stopped && end is > 20 and < 1400 && end - soon <= 60, did, $"{soon} then {end} of 1500 letters");
+            });
+            await Part("form", async () =>
+            {
+                var began = Stopwatch.StartNew();
+                var quick = await Ask("type some", false, ["type {field|textarea Notes} \"" + new string('s', 400) + "\"", "done"]);
+                await Until(() => V("notes").Length >= 400, 5000);
+                Report("typing is quick and complete", V("notes") == new string('s', 400), quick, $"{V("notes").Length} letters, {400 / began.Elapsed.TotalSeconds:0} a second, all of it included");
             });
             Check($"{name}: the password never reaches the AI or a question", told.Count > 20 && !told.Any(t => t.Contains(Secret) || t.Contains(Secret[..6])), $"{told.Count} texts looked through");
         }

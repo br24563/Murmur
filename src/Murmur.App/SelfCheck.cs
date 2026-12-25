@@ -41,6 +41,14 @@ internal static partial class SelfCheck
         }
         public void Warm() { }
         public void Stop() { }
+        /// <summary>The same script as the stronger AI, which takes over when the first is stuck.</summary>
+        public IBrain Strong => new Second(this);
+        private sealed class Second(Script first) : IBrain
+        {
+            public IAsyncEnumerable<string> Lines(string turn, CancellationToken token = default) => first.Lines(turn, token);
+            public void Warm() { }
+            public void Stop() { }
+        }
     }
 
     /// <summary>One request: how it ended, what was asked, and what the AI heard.</summary>
@@ -99,7 +107,7 @@ internal static partial class SelfCheck
         var questions = new List<string>();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(40));
-        var end = await new Runner(hands, ai, ai) { Ask = (q, _) => { questions.Add(q); return Task.FromResult(yes); } }.Run(words, limit.Token);
+        var end = await new Runner(hands, ai, ai.Strong) { Ask = (q, _) => { questions.Add(q); return Task.FromResult(yes); } }.Run(words, limit.Token);
         return new(end, ai, questions);
     }
 
@@ -169,7 +177,25 @@ internal static partial class SelfCheck
             // Letters that Windows already had still arrive. Murmur types about 500 a second, so 60 is about a tenth of a second.
             Check("stopping stops typing", end.How == Ending.Kind.Stopped && counts[1] is > 0 and < 2000 && counts[1] == counts[2] && counts[2] - counts[0] <= 60, $"{end}, of 3000 letters: {string.Join(", ", counts)}, {Took()} ms");
         }
+        var began = Stopwatch.StartNew();
+        var speed = await Do("type some", false, ["key ctrl+a", "type \"" + new string('s', 400) + "\"", "done"]);
+        while ((await Typed()).Length < 400 && began.ElapsedMilliseconds < 5000) await Task.Delay(20);
+        Check("typing is quick", speed.End.How == Ending.Kind.Done && (await Typed()).Length == 400, $"{speed}, {400 / began.Elapsed.TotalSeconds:0} letters a second, all of it included");
         foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill();
+        // Every letter in one long line makes Notepad break the whole line again, so it is much slower than Murmur types.
+        var longLine = Path.Combine(Path.GetTempPath(), "murmur-check.txt");
+        File.WriteAllText(longLine, new string('y', 30000));
+        try
+        {
+            using (Process.Start("notepad.exe", longLine)) await Until(() => Front.Current()?.Title.Contains("murmur-check") == true, 5000);
+            using var stop = new CancellationTokenSource();
+            stop.CancelAfter(2500);
+            var slow = await Do("type a lot", false, new Script(["type 1 \"" + new string('x', 3000) + "\"", "done"]), stop.Token);
+            var counts = new List<int>();
+            foreach (var wait in new[] { 0, 1000, 2000 }) { await Task.Delay(wait); counts.Add((await Typed()).Count(c => c == 'x')); }
+            Check("stopping stops typing in a slow app", slow.End.How == Ending.Kind.Stopped && counts[2] is > 0 and < 2500 && counts[2] - counts[0] <= 60, $"{slow}, of 3000 letters: {string.Join(", ", counts)}, {Took()} ms");
+        }
+        finally { foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill(); File.Delete(longLine); }
 
         KeyStore.Save("AQ.murmur-check-only"); var kept = KeyStore.Read(); KeyStore.Remove();
         Check("the key store keeps and forgets", kept == "AQ.murmur-check-only" && KeyStore.Read() is null, "Windows Credential Manager");
