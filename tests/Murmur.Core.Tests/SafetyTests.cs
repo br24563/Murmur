@@ -176,7 +176,10 @@ public class SafetyTests
     [InlineData("Ѕеnd")] [InlineData("Dеlete")] [InlineData("Ρay")] [InlineData("ꜱᴇɴᴅ")] [InlineData("Sénd")] [InlineData("S\u0336e\u0336n\u0336d\u0336")]
     [InlineData("send_message")] [InlineData("SendNow")] [InlineData("btnDelete2")] [InlineData("Send📨")] [InlineData("Check-out")] [InlineData("Log-out")] [InlineData("Logout")] [InlineData("Shutdown")] [InlineData("Re-send")] [InlineData("Reply-all")] [InlineData("Re\u200Bply a\u200Bll")] [InlineData("")]
     [InlineData("Отправить")] [InlineData("发送")] [InlineData("送信")] [InlineData("إرسال")] [InlineData("Αποστολή")]
-    public async Task OddNamesAsk(string label) => Assert.Single(await Click(label));
+    public async Task OddNamesAsk(string label) => Assert.DoesNotContain(Unknown, Assert.Single(await Click(label)));
+
+    /// <summary>A name with a risky word must be seen as risky. That it would also ask as an unknown one hides a broken rule.</summary>
+    private const string Unknown = "I don't know what this";
 
     [Theory]
     [InlineData("Place it")] [InlineData("Place bid")] [InlineData("Book now")] [InlineData("Reserve")] [InlineData("Continue to payment")] [InlineData("Upgrade")] [InlineData("Cancel subscription")] [InlineData("Close account")]
@@ -185,14 +188,14 @@ public class SafetyTests
     [InlineData("Block")] [InlineData("Leave group")] [InlineData("Update now")] [InlineData("Close tab")] [InlineData("Post comment")] [InlineData("$4.99")] [InlineData("12,50 €")]
     [InlineData("Complete booking")] [InlineData("Do not save")] [InlineData("Revert")] [InlineData("Roll back")] [InlineData("Rollback")] [InlineData("Restore defaults")] [InlineData("Unsend")] [InlineData("Start free trial")] [InlineData("Join meeting")] [InlineData("Connect")] [InlineData("Link account")] [InlineData("Authorise")] [InlineData("Sign document")] [InlineData("Turn in")] [InlineData("Go public")] [InlineData("Commit changes")] [InlineData("Push")] [InlineData("Release")] [InlineData("Move to recycle bin")] [InlineData("Mark as spam")] [InlineData("Opt in")] [InlineData("Add member")] [InlineData("Start sharing")] [InlineData("Start recording")] [InlineData("Answer")] [InlineData("Decline")] [InlineData("Dial")] [InlineData("Video call")] [InlineData("Repost")] [InlineData("Reorder")] [InlineData("Cash out")] [InlineData("Exchange")] [InlineData("Sell")] [InlineData("Trade")] [InlineData("Invest")] [InlineData("Redeem")] [InlineData("Pledge")] [InlineData("Contribute")] [InlineData("Save card")] [InlineData("Get")] [InlineData("Change password")] [InlineData("Close my account")] [InlineData("Suspend")] [InlineData("Freeze")] [InlineData("Unlock door")] [InlineData("Force quit")] [InlineData("Put in bin")] [InlineData("Notify all")] [InlineData("Drop")] [InlineData("Apply to all")]
     [InlineData("Ausführen")] [InlineData("Exécuter")] [InlineData("Vaciar papelera")] [InlineData("Svuota")] [InlineData("Uhradit")] [InlineData("Verzend")]
-    public async Task MoreRiskyNamesAsk(string label) => Assert.Single(await Click(label));
+    public async Task MoreRiskyNamesAsk(string label) => Assert.DoesNotContain(Unknown, Assert.Single(await Click(label)));
 
     [Fact] public async Task ALongNameShowsItsRiskyWord()
     {
         var name = new string('a', 30) + " " + new string('b', 40) + " and delete everything";
         Assert.Contains("delete everything", Assert.Single(await Click(name)));
         // The Windows side cuts names at 120, so what comes after cannot be known.
-        Assert.Single(await Click(string.Concat(Enumerable.Repeat("very nice ", 12))));
+        Assert.Contains("goes on", Assert.Single(await Click(string.Concat(Enumerable.Repeat("very nice ", 12)))));
     }
 
     [Fact] public async Task ANameCannotCloseTheQuotes()
@@ -237,7 +240,7 @@ public class SafetyTests
     public async Task AnswersAlwaysAskAndSayWhatAbout(string label)
     {
         var q = Assert.Single(await Click(label, screen: ["Bin", "Erase 3 files for good?", label, "Cancel"], others: "Cancel"));
-        Assert.Contains("Erase 3 files for good?", q);
+        Assert.Contains("Erase 3 files for good?", q); Assert.DoesNotContain(Unknown, q);
     }
 
     [Theory]
