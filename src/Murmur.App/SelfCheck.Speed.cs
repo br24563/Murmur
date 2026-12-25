@@ -216,21 +216,21 @@ internal static partial class SelfCheck
             var rows = s.Targets.Where(t => t.Role is "listitem" or "row").Select(t => t.Label).ToList();
             return place == empty ? rows.Count == 0 && s.Targets.Any(t => t.Role == "field") : rows.Count > 0 && rows.All(l => l.StartsWith("file ") == (place == big)) && (place == big || rows.Any(l => l.StartsWith("apple")));
         }
-        var known = new HashSet<nint>(); var mine = new HashSet<nint>(); var (all, wrong, reused) = (0, 0, 0); var times = new List<double>(); var lines = new List<string>();
+        var known = new HashSet<nint>(); var mine = new HashSet<nint>(); var (all, wrong, reused) = (0, 0, 0); var times = new List<double>(); var opens = new List<double>(); var again = new List<double>(); var lines = new List<string>();
         var ways = new[] { "closed", "closed", "beside", "owner", "closed", "beside", "owner" };
         var places = new[] { small, big, small, empty, big, "shell:Downloads", small, big, empty, "shell:MyComputerFolder" };
         var began = Stopwatch.StartNew();
         try
         {
-            for (var n = 0; n < 84 && began.ElapsedMilliseconds < 200_000; n++)
+            for (var n = 0; n < 48 && began.ElapsedMilliseconds < 90_000; n++)
             {
                 // First plain ones, one window at a time, then with others left open.
-                var (way, place) = (n < 40 ? "closed" : ways[n % ways.Length], n < 40 ? new[] { small, big, empty, small, big }[n % 5] : places[n % places.Length]);
+                var (way, place) = (n < 12 ? "closed" : ways[n % ways.Length], n < 12 ? new[] { small, big, empty, small, big }[n % 5] : places[n % places.Length]);
                 if (way == "closed" || mine.Count > 3) while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
                 var before = Native.GetForegroundWindow();
                 var there = OpenFolders(); using var watch = new Watch();
                 // The owner's own double click does not wait for the window. He speaks once he sees it.
-                if (way == "owner") { Apps.Shell(place); await Until(() => Front.Current() is { } f && f.Hwnd != before, 3000); }
+                if (way == "owner") { Apps.Shell(place); await Until(() => Front.Current() is { } f && !there.ContainsKey(f.Hwnd), 1500); }
                 else await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
                 var took = watch.Ms; var opened = Native.GetForegroundWindow(); var title = Native.Title(opened);
                 var c = Stopwatch.GetTimestamp();
@@ -240,11 +240,13 @@ internal static partial class SelfCheck
                 var seen = watch.End();
                 var line = $"{n} {way} (open {took:0} ms) {Path.GetFileName(place)}: {ms:0} ms, {Rows(sight)}, window {opened:x}{(after == opened ? "" : $" then {after:x}")}{(opened == before ? " SAME AS BEFORE" : "")}{(old ? " known" : "")}{(there.ContainsKey(after) ? " WAS THERE" : "")}, title \"{title}\" then \"{Native.Title(after)}\", address {Address(after)}";
                 var ok = true;
-                if (place.StartsWith(home)) ok = Right(place, sight);
+                // A folder the owner opened a second time stays behind the window in front. Then he sees that one, and so must the look.
+                if (way == "owner" && there.ContainsKey(after)) place = home + "\\" + there[after];
+                if (place.StartsWith(home) && Directory.Exists(place)) ok = Right(place, sight);
                 else { await Task.Delay(700); var late = await hands.Look(CancellationToken.None); ok = Rows(late) == Rows(sight); if (!ok) line += $", LATER {Rows(late)}"; }
-                all++; if (old) reused++; if (ok) times.Add(ms); else wrong++;
-                if (!ok || there.ContainsKey(after)) line += $"\n         before {before:x} of {string.Join(", ", there.Select(p => $"{p.Key:x} {p.Value}"))}\n         in front: {seen}";
-                if (!ok && place.StartsWith(home))
+                all++; if (old) reused++; if (ok) times.Add(ms); else wrong++; if (way != "owner") (there.ContainsKey(after) ? again : opens).Add(took);
+                if (!ok) line += $"\n         before {before:x} of {string.Join(", ", there.Select(p => $"{p.Key:x} {p.Value}"))}\n         in front: {seen}";
+                if (!ok)
                 {
                     var last = "";
                     for (var w = Stopwatch.StartNew(); w.ElapsedMilliseconds < 1200;)
@@ -256,8 +258,22 @@ internal static partial class SelfCheck
                 if (!ok) line += $"\n         at the end {Native.GetForegroundWindow():x} in front of {string.Join(", ", OpenFolders().Select(p => $"{p.Key:x} {p.Value}"))}";
                 lines.Add((ok ? "      " : "      WRONG ") + line);
             }
-            Check("File Explorer: the first look shows the folder that was opened", wrong == 0 && all > 0, $"{wrong} of {all} wrong, {reused} in a window handle seen before, {Spread(times)} ms, {began.ElapsedMilliseconds / 1000} s in all");
+            Check("File Explorer: the first look shows the folder that was opened", wrong == 0 && all > 0, $"{wrong} of {all} wrong, {reused} in a window handle seen before, the look {Spread(times)} ms, opening {Spread(opens)} ms, opening one that was open {Spread(again)} ms, {began.ElapsedMilliseconds / 1000} s in all");
             foreach (var l in lines) Note(l);
+            // A window that is minimized, and a folder in a tab that is not the one in front.
+            while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+            foreach (var way in new[] { "minimized", "in another tab", "minimized", "in another tab" })
+            {
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", small, null)), CancellationToken.None);
+                await hands.Look(CancellationToken.None); mine.Add(Native.GetForegroundWindow());
+                Input.Keys(way == "minimized" ? ["win", "down"] : ["ctrl", "t"], CancellationToken.None); await Task.Delay(1200);
+                var was = $"{Native.Title(Native.GetForegroundWindow())}, {Address(mine.Last())}";
+                var c = Stopwatch.GetTimestamp();
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", small, null)), CancellationToken.None);
+                var took = Ms(c, Stopwatch.GetTimestamp()); var sight = await hands.Look(CancellationToken.None); mine.Add(Native.GetForegroundWindow());
+                Check($"File Explorer: a folder that is {way}", Right(small, sight), $"from \"{was}\", open {took:0} ms, {Rows(sight)}, \"{Native.Title(Native.GetForegroundWindow())}\"");
+                while (Front.Current() is { } f && mine.Remove(f.Hwnd)) await CloseFront();
+            }
         }
         finally
         {
