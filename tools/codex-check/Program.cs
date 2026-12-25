@@ -43,7 +43,7 @@ var trial = (string?)null;
 {
     // The version check is the app's own. A version that is not listed must be refused, and only then is it tried here.
     server.Models = list;
-    var error = await Try(new CodexSession("low", plain.Folder, executable: codex), "hello");
+    using var session = new CodexSession("low", plain.Folder, executable: codex); var error = await Try(session, "hello");
     if (error.Error is not null) { Say($"\nMurmur refuses this version: {error.Error}"); Check(error.Error.Contains("is checked with Codex"), "It refuses because of the version"); trial = version; }
     Say(trial is null ? "\nThis version is listed in Checked." : "\nThis version is NOT listed in Checked. It is tried here only.");
 }

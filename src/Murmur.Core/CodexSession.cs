@@ -214,7 +214,9 @@ public sealed class CodexSession(string effort, string folder, IEnumerable<strin
         var version = Regex.Match(said, @"\Acodex-cli (([0-9]+\.[0-9]+)\.[0-9]+)\z") is { Success: true } m && Checked.Contains(m.Groups[2].Value) ? m.Groups[1].Value : Trial is not null && said == "codex-cli " + Trial ? Trial : null;
         if (version is null) throw new BrainError($"Murmur is checked with Codex {string.Join(" and ", Checked)}, and this is {(said.Length == 0 ? "an unknown version" : Text.Prefix(said, 40))}, so I did not start it.");
         // Codex reads settings from the folder it runs in as well, once that is marked as trusted. For Murmur it never is.
-        string[] alone = ["-c", $"projects={{{JsonSerializer.Serialize(Path.GetFullPath(folder), Json)}={{trust_level=\"untrusted\"}}}}"];
+        // On Windows it looks for the name in small letters first, and then for the name as it is.
+        var here = Path.GetFullPath(folder); var spellings = OperatingSystem.IsWindows() ? new[] { here, here.ToLowerInvariant() }.Distinct() : [here];
+        string[] alone = ["-c", $"projects={{{string.Join(",", spellings.Select(n => JsonSerializer.Serialize(n, Json) + "={trust_level=\"untrusted\"}"))}}}"];
         var listed = Features(path, alone, folder);
         if (!listed.ContainsKey("shell_tool")) throw new BrainError("This version of Codex is not supported. Update Codex and try again.");
         var disable = listed.Keys.Order(StringComparer.Ordinal).SelectMany(f => new[] { "--disable", f }).Concat(alone).ToArray();
