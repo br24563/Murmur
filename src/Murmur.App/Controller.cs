@@ -52,6 +52,8 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     /// <summary>The words are being read, which can take a second or two.</summary>
     private bool reading;
     private long grace;
+    /// <summary>What the hook thread stops by itself, whatever the UI thread is doing.</summary>
+    private readonly Brake brake = new();
     /// <summary>Goes up with each new thing the owner does, so late news from an old request is dropped.</summary>
     private int turn;
 
@@ -70,7 +72,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         });
         Try("start hooks", () =>
         {
-            hooks = new Hooks(ui, Settings.TalkKey);
+            hooks = new Hooks(ui, Settings.TalkKey) { Brake = brake };
             hooks.Talk += (down, alone) => { if (down) TalkDown(); else _ = TalkUp(alone); };
             // With another key it will not become a request, so it stops listening now.
             hooks.TalkJoined += DropTalk;
@@ -206,6 +208,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         talkShown = micOn = Listening = false;
         var mine = ++turn;
         reading = true; grace = Environment.TickCount64 + 700;
+        var stop = cancel = new CancellationTokenSource(); brake.On(stop, grace);
         Set("One moment");
         try
         {
@@ -213,6 +216,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
             var words = got.Why is null ? await speech.Transcribe(got.Audio, CancellationToken.None) : "";
             // Stopped, or a new request began, while the words were being read.
             if (mine != turn) return;
+            if (stop.IsCancellationRequested) { Hide(); return; }
             if (words.Length == 0) Tell(got.Why ?? "I did not catch that. Try again.", true); else Handle(words);
         }
         catch (Exception e)
@@ -220,7 +224,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
             AppLog.Error("transcribe", e);
             if (mine == turn) Tell(e is Halt ? e.Message : "I could not turn that into text. Try again, or right-click Murmur by the clock and choose Type a request.", true);
         }
-        finally { if (mine == turn) reading = false; }
+        finally { if (mine == turn) { reading = false; brake.Off(); } }
     }
 
     // ---- one request -----------------------------------------------------------------------------------------------
@@ -230,12 +234,13 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         Stop();
         if (runner is null || problem is not null) { Tell(problem ?? "Choose an AI in Settings.", true); return; }
         cancel = new CancellationTokenSource();
-        work = Go(runner, words, ++turn, work, cancel.Token);
+        work = Go(runner, words, ++turn, work, cancel);
     }
 
-    private async Task Go(Runner run, string words, int mine, Task before, CancellationToken token)
+    private async Task Go(Runner run, string words, int mine, Task before, CancellationTokenSource stop)
     {
-        Running = true; grace = Environment.TickCount64 + 700;
+        var token = stop.Token;
+        Running = true; grace = Environment.TickCount64 + 700; brake.On(stop, grace);
         Set(words);
         // The request before this one must have let go first. How it ended does not matter here.
         await before.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
@@ -251,14 +256,14 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         if (end.How == Ending.Kind.Stopped) Hide(); else Tell(end.Text ?? "Done", end.How == Ending.Kind.Failed);
     }
 
-    private void Finished() { Running = false; if (hooks is not null) hooks.Watching = false; }
+    private void Finished() { Running = false; brake.Off(); if (hooks is not null) hooks.Watching = false; }
 
     private async Task<bool> Ask(string question, int mine, CancellationToken token)
     {
         if (mine != turn || token.IsCancellationRequested) return false;
         var waiter = answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (hooks is not null) hooks.Watching = false;
-        Question = question; Set(question);
+        brake.Asks(waiter); Question = question; Set(question);
         System.Media.SystemSounds.Asterisk.Play();
         using var stopped = token.Register(() => waiter.TrySetResult(false));
         // Nobody there: the answer is No.
@@ -271,7 +276,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
     {
         if (answer is not { } waiter) return;
         answer = null; Question = null;
-        grace = Environment.TickCount64 + 800;
+        grace = Environment.TickCount64 + 800; brake.Answered(grace);
         if (Running && hooks is not null) hooks.Watching = true;
         Set(yes ? "Going on" : "Okay");
         waiter.TrySetResult(yes);
