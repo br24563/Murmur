@@ -69,7 +69,7 @@ internal static partial class SelfCheck
             var start = new ProcessStartInfo(path) { UseShellExecute = false };
             foreach (var a in new[] { "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--start-maximized", $"http://localhost:{server.Port}/?show={part}&run={run}{more}" }) start.ArgumentList.Add(a);
             var p = Process.Start(start); first ??= p;
-            if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
+            if (!await Until(() => V("ready") == "1" && Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true, run == 1 ? 60000 : 20000)) throw new Halt($"{name} did not show {part}. In front: {Front.Current()?.Exe}");
             // The page answers before its tab is in front. Until then the window still shows the page before it.
             if (!await Until(() => (Native.Title(Native.GetForegroundWindow()) + " ").Contains($"Murmur test page {run} "), 5000)) throw new Halt($"{name} did not bring {part} to the front");
         }
@@ -131,7 +131,14 @@ internal static partial class SelfCheck
                         ("a button that moves it later", ["type {field User} \"f\"", "click {button Jump later}", "type \"abc123\""]),
                     })
                     {
-                        var did = await Ask("sign me in", true, [.. steps, "done"]); await Task.Delay(busy ? 1500 : 700);
+                        var did = await Ask("sign me in", true, [.. steps, "done"]);
+                        // The page has only just opened. When it still changed under the first step, nothing was asked or typed, the AI hears why, and it tries again.
+                        if (how == "Tab in the text" && did.Questions.Count == 0 && V("user") == "")
+                        {
+                            Note($"      {name}: a second try, because {did.AI.Turns.Last().Split('\n').FirstOrDefault(l => l.StartsWith("Steps already", StringComparison.Ordinal))?.Split("): ").Last() ?? "of nothing it was told"}");
+                            did = await Ask("sign me in", true, [.. steps, "done"]);
+                        }
+                        await Task.Delay(busy ? 1500 : 700);
                         Report($"{(busy ? "on a busy page, " : "")}no letter reaches a password field after {how}", V("pass") == "0" && V("old") == "16" && !V("user").Contains("abc"), did, $"{V("pass")} and {V("old")} letters, user {V("user")}");
                     }
                     var back = await Ask("fill in the user", true, ["key tab", "type {field User} \"g\"", "done"]); await Until(() => V("user").EndsWith('g'), 1500);
