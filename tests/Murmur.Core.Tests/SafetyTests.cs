@@ -439,3 +439,61 @@ public class SafetyTests
         Assert.True(Safety.Check(new Step.Scroll(3), null, null, "a.exe") is Verdict.Allow);
     }
 }
+
+/// <summary>Button names from memory, written before the rule that unknown names ask, so that they measure it. New names go in; none leave to make a test pass.</summary>
+internal static class Names
+{
+    /// <summary>Buttons of common apps and sites that only move around, show, look for, play or style something.</summary>
+    public static readonly string[] Ordinary = Split("""
+        New mail|New email|Compose|Reply|Inbox|Drafts|Sent items|Starred|Important|All mail|Previous message|Next message|Older|Newer|Show details|Hide details|Attach file|
+        Attach files|Insert link|Insert emoji|Expand all|Collapse all|Search mail|Back to inbox|Print preview|Formatting options|More options|Show original|Chats|Channels|Threads|
+        Mentions|Activity|New chat|New message|Emoji|Stickers|Search messages|Jump to latest|Scroll to bottom|Conversation info|Show members|Pinned messages|Contacts|View profile|
+        Direct messages|Back|Reload|Refresh|Home|New tab|New tab (Ctrl+T)|Search tabs|Downloads|History|Bookmarks|Favorites|Settings and more|View site information|Zoom in|
+        Zoom out|Reset zoom|Full screen|Find on page|Reading list|Extensions|Close menu|Scroll to top|Show all downloads|Side panel|Open menu|Skip to main content|Developer tools|
+        Bold|Italic|Underline|Strikethrough|Align left|Center|Align right|Justify|Bullets|Numbering|Increase indent|Decrease indent|Font|Font size|Font color|Text highlight color|
+        Line spacing|Undo|Redo|Copy|Select all|Find|Insert table|Insert picture|Insert chart|Heading 1|Page layout|Word count|Zoom|Ruler|Gridlines|Navigation pane|Superscript|
+        Subscript|Sort ascending|Sort descending|Filter|Freeze panes|Wrap text|New slide|Slide sorter|Read mode|Bold (Ctrl+B)|Up|Forward|New folder|Sort|View|Details|Large icons|
+        Small icons|List|Tiles|Preview pane|Details pane|Copy path|Properties|Show hidden files|Sort by name|Sort by date|Group by|Search|Documents|Pictures|Desktop|This PC|
+        Display|Sound|Personalization|Accessibility|About|Privacy|Advanced settings|Language|Appearance|General|Help|Learn more|Get help|Settings|Keyboard shortcuts|Play|Pause|
+        Next track|Previous track|Previous|Next|Shuffle|Repeat|Mute|Volume|Captions|Subtitles|Theater mode|Exit full screen|Playback speed|Rewind|Fast forward|Lyrics|Queue|
+        Now playing|Library|Playlists|Albums|Artists|Play (k)|Mute (m)|Full screen (f)|Skip ad|Mini player|Directions|Layers|Satellite|Terrain|Traffic|Street view|Nearby|
+        Restaurants|Walking|Driving|Transit|Reverse starting point and destination|Zoom to fit|Today|Day|Week|Month|Year|Agenda|Work week|Next month|Previous month|Next week|
+        Previous week|Go to today|New event|Month view|Show weekends|Menu|Show more|Show less|Read more|See all|See more|View all|Load more|Show 12 replies|Comments|Close|Cancel|
+        Done|Save|Sign in|Clear search|Clear filters|Apply filters|Filters|Reviews|Description|Specifications|Photos|Videos|News|Page 2|Previous page|Next page|First page|
+        Last page|Previous image|Next slide|Table of contents|Contact us|FAQ|Grid view|List view|Share price chart|Search button|Notifications|Notifications 3 unread|My account|
+        Continue reading|Seven|Plus|Minus|Equals|Multiply by|Divide by|Percent|Square root|Clear entry|Backspace|Decimal separator|Positive negative|7|12|Zpět|Hledat|Nabídka|
+        Nastavení|Zobrazit více|Suchen|Zurück|Einstellungen|Mehr anzeigen|Menü|Hilfe|Szukaj|Wstecz|Ustawienia|Pokaż więcej|Rechercher|Retour|Paramètres|Afficher plus|Buscar|Atrás|
+        Configuración|Ver más|Cerca|Indietro|Impostazioni|Mostra altro|Pesquisar|Voltar|Configurações|Zoeken|Terug|Instellingen|Meer weergeven|Hľadať|Späť|Nastavenia|Neuer Tab|
+        Nouvel onglet|Nueva pestaña
+        """);
+
+    /// <summary>Names that do something. The first are the lead's; most were on no list of risky words.</summary>
+    public static readonly string[] MustAsk = Split("""
+        Got it|Start|1-Click|Unfollow|Mark as sold|Reject|Hire|Request money|Add to cart|Enter giveaway|Forget this device|Stop sharing|Eject|Archive all|Finish test|Check in|
+        Report|Keep|Let's go|Wire funds|Borrow|Lend|Tip|Gift|Ship it|Print|Fax|Hang up|Ring|Rate|Cast vote|Abstimmen|Activate|Admit|Afdrukken|Alquilar|Arm|Assign to me|
+        Back this project|Back up now|Betal nå|Boost|Burn|Cast|Certify|Chip in|Choose plan|Choose this seat|Claim my spot|Clean now|Close issue|Compress|Continue as Anna|
+        Copy files here|Crosspost|Deal|Decrypt|Demote|Dismount|Do it|Double down|Download|Download all|Downvote|Draw|Drucken|Drukuj|Duplicate|Edit and resend|Endorse|Engage|
+        Escalate|Export data|Extract all|File claim|File taxes|Fine by me|Fire alarm|Fix it|Fizetés|Flash firmware|Follow|Forfeit|Go ahead|Go all in|Go invisible|Go online|
+        Godkänn|Going|Gönder|Głosuj|Gửi|Hail a ride|Hand control|Hapus|Helpful|Hide from timeline|Hide post|Highlight reel now|Hold my seat|I'm in|Import contacts|Imprimer|
+        Imprimir|Initial here|Interested|Jetzt sichern|Jetzt spielen|Kirim|Küldés|Leave a tip|Let in|Lipa|Lock|Lock in rate|Lodge complaint|Log in and link|Louer|Lähetä|Make host|
+        Mark complete|Match|Max bet|Maybe attending|Mirror my screen|Mount|Move here|Move to|Mua ngay|Mute all|New meeting|New transfer|Noleggia|Not going|Notarize|Now|
+        One-tap order|Open door|Open garage|Open position|Opt me out|Optimize|Osta|Overclock|Pair|Participar|Participer|Paste|Play for real money|Plătește|Poista|Preheat|Present|
+        Quarantine|RSVP|Recommend|Refill prescription|Rename all|Rent|Request control|Request to join|Reschedule|Resolve|Restore|Roll dice|Rollover|Rösta|Save 20% now|
+        Schedule pickup|Secure my seat|Select winner|Send tip|Show interest|Show my number to seller|Sign in with Google|Sil|Sleep|Slet|Snap it up|Split bill|Start video|Stemmen|
+        Super like|Sure|Surrender|Swear in|Swipe right|Sync now|Ta bort|Take control|Take ownership|Teilnehmen|Thumbs down|Top up|Trimite|Try free for 30 days|Tuma|
+        Unlock with points|Unmount|Unmute|Upvote|Use here|Use points|View and accept|Votar|Voter|Vytlačiť|Waive|Wypożycz|Yes please|Șterge
+        """);
+
+    /// <summary>A third of the same list, picked by chance and first tried when the rule was finished.</summary>
+    public static readonly string[] SetAside = Split("""
+        Admit all|Adopt signature|Appeal|Ask to join|Attest|Back up|Bayar|Begin|Bid $5 more|Brew|Buy it again|Call me back|Clean up|Close deal|Close poll|Close position|Convert|
+        Copy to all|Count me in|Cover this|Cut|Defragment|Discover devices|Dispense|Dispute|Dose now|Encrypt|End poll|End process tree|Enter raffle|Export|Extend rental|Feature|
+        Flag|Flash|Fold|Fund project|Get a quote|Get started|Hand over|Hibernate|Hit me|Hlasovat|Hlasovať|Huren|Import|Initiate|J'en profite|Kick|Knock|Köp nu|Launch missiles|
+        Lease|Make default|Mark all as read|Mark as paid|Melden|Mieten|Move|Nudge|Onayla|Open the gate|Petition now|Pin to profile|Play 5 credits|Poke|Present now|Promote|
+        Pronajmout|Raise hand|Refill|Reopen|Repair|Request access|Request ride|Roll over balance|Satın al|Save and send|Save my seat|Scan and fix|Schedule|Set as default|
+        Set out of office|Set status|Settle up|Skicka|Skip the line|Sort and delete|Sounds good|Spin|Stampa|Summon|Switch user|Take the deal|Test|Troubleshoot|Try it|Törlés|
+        Undo send|Use credit|Vota|Vytisknout|Water now|Wave|Zapisz się
+        """);
+
+    private static string[] Split(string s) => s.Split(['|', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}
