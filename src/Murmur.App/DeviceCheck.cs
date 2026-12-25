@@ -338,8 +338,8 @@ internal static class DeviceCheck
         {
             var m = SpeechModels.Parakeet;
             Directory.CreateDirectory(Path.GetDirectoryName(SpeechSetup.PathOf(m, "x"))!);
-            foreach (var f in m.Files) File.WriteAllBytes(SpeechSetup.PathOf(m, f), new byte[100_000]);
-            File.WriteAllText(SpeechSetup.PathOf(m, SpeechModels.Marker), m.Sha256);
+            foreach (var f in m.Earlier[0].Files) File.WriteAllBytes(SpeechSetup.PathOf(m, f), new byte[100_000]);
+            File.WriteAllText(SpeechSetup.PathOf(m, SpeechModels.Marker), m.Earlier[0].Mark);
             var ready = SpeechSetup.Ready; using var speech = new Speech(); string said;
             try { said = "\"" + await speech.Transcribe(new float[16000], CancellationToken.None) + "\""; } catch (Exception e) { said = $"{e.GetType().Name}: {e.Message}"; }
             check("a damaged speech model is noticed", ready && !SpeechSetup.Ready && said.StartsWith("Halt"), $"ready before {ready}, after {SpeechSetup.Ready}, {said}");

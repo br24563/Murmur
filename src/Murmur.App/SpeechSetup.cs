@@ -22,7 +22,7 @@ internal static class SpeechSetup
 
     public static string ModelsFolder => Path.Combine(Folders.Local, "models");
 
-    public static string PathOf(SpeechModel m, string file) => Path.Combine(ModelsFolder, SpeechModels.Home(m), file);
+    public static string PathOf(SpeechModel m, string file) => Path.Combine(ModelsFolder, m.Id, file);
 
     private static readonly object gate = new();
     private static Task? running;
