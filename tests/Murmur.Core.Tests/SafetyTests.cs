@@ -41,9 +41,9 @@ public class SafetyTests
     [InlineData("button", "Reply")] [InlineData("button", "New mail")] [InlineData("button", "Archive")] [InlineData("button", "Next")] [InlineData("button", "Back")]
     [InlineData("button", "Go")] [InlineData("button", "Done")] [InlineData("button", "Save")] [InlineData("button", "Close")] [InlineData("button", "Search")] [InlineData("button", "Play")]
     [InlineData("button", "Pause")] [InlineData("button", "Bold")] [InlineData("button", "7")] [InlineData("button", "+")] [InlineData("button", "=")] [InlineData("button", "×")]
-    [InlineData("button", "All Clear")] [InlineData("button", "Plus")] [InlineData("button", "…")] [InlineData("button", "Cancel")] [InlineData("button", "Got it")] [InlineData("button", "No thanks")]
+    [InlineData("button", "All Clear")] [InlineData("button", "Plus")] [InlineData("button", "…")] [InlineData("button", "Cancel")] [InlineData("button", "No thanks")]
     [InlineData("button", "Continue reading")] [InlineData("button", "Clear search")] [InlineData("button", "Show more")] [InlineData("button", "Weiter lesen")] [InlineData("button", "▶")]
-    [InlineData("button", "π")] [InlineData("button", "Sign in")] [InlineData("button", "Reload")] [InlineData("button", "Add to cart")] [InlineData("button", "Attach files")] [InlineData("button", "Like")] [InlineData("button", "Turn off captions")] [InlineData("link", "Place names in Wales")] [InlineData("listitem", "Windows Update")] [InlineData("menuitem", "Properties")] [InlineData("button", ">")] [InlineData("window button", "Minimize")] [InlineData("window button", "Maximieren")]
+    [InlineData("button", "π")] [InlineData("button", "Sign in")] [InlineData("button", "Reload")] [InlineData("button", "Attach files")] [InlineData("button", "Like")] [InlineData("button", "Turn off captions")] [InlineData("link", "Place names in Wales")] [InlineData("listitem", "Windows Update")] [InlineData("menuitem", "Properties")] [InlineData("button", ">")] [InlineData("window button", "Minimize")] [InlineData("window button", "Maximieren")]
     [InlineData("menu", "File")] [InlineData("menu", "Edit")] [InlineData("menuitem", "New window")] [InlineData("menuitem", "Save as")] [InlineData("menuitem", "Word wrap")]
     [InlineData("tab", "Home")] [InlineData("tab", "Insert")] [InlineData("link", "News")] [InlineData("link", "Next page")] [InlineData("link", "SharePoint")] [InlineData("link", "東京の天気")]
     [InlineData("link", "Blue mug, 350 ml, $12.99")] [InlineData("row", "Anna Lee, lunch on Friday? See you there")] [InlineData("listitem", "Book club notes")] [InlineData("treeitem", "Documents")]
@@ -71,6 +71,101 @@ public class SafetyTests
         var b = new Bench([["open Notepad", "look"], ["scroll down 9", "type \"milk\"", "key space", "type \"and bread\"", "key ctrl+s", "done"]]);
         b.PC.Install("Notepad", "notepad.exe"); b.PC.Focused = new("textarea", "Text editor");
         Assert.Equal(Done(), await b.Run("write milk and bread in notepad and save it")); Assert.Empty(b.Questions); Assert.Equal(6, b.PC.Log.Count);
+    }
+
+    // ---- names that no list knows ----
+
+    /// <summary>These asked before unknown names did, because of a risky word in them. What asks once is not set free.</summary>
+    private static readonly string[] StillAsk = ["Forward", "Fast forward", "Reset zoom", "Freeze panes", "Share price chart"];
+
+    [Fact] public void OrdinaryNamesDoNotAsk()
+    {
+        foreach (var role in new[] { "button", "menuitem", "link" })
+            Assert.Equal(StillAsk.Order(), Names.Ordinary.Where(n => ClickAsks(role, n)).Order());
+    }
+
+    [Fact] public void NamesThatActAsk()
+    {
+        foreach (var role in new[] { "button", "menuitem" }) Assert.Empty(Names.MustAsk.Where(n => !ClickAsks(role, n)));
+    }
+
+    /// <summary>What Safety says to a click on a page with nothing special on it.</summary>
+    private static bool ClickAsks(string role, string label, string exe = Browser, params string[] beside)
+    {
+        Target t = new(role, label);
+        return Safety.Check(new Step.Click(1), t, null, exe, new([t, .. beside.Select(Button)], Page)) is Verdict.Confirm;
+    }
+
+    [Fact] public async Task AnUnknownNameSaysSo()
+    {
+        Assert.Equal("Click “Hire”? I don't know what this button does. It says: “Garden club” “Our next meeting is in the old mill.”", Assert.Single(await Click("Hire")));
+        Assert.Contains("I don't know what this menu item does.", Assert.Single(await Click("Eject", "menuitem")));
+        Assert.Contains("Win a car!", Assert.Single(await Click("Enter giveaway", screen: ["Shop", "Win a car!"])));
+    }
+
+    [Fact] public async Task SayingAnUnknownNameIsNotAYes()
+    {
+        // Nobody can tell that an unknown name is not about money, a vote or a message.
+        foreach (var words in new[] { "click hire", "press the hire button please" })
+        {
+            var b = new Bench([["click 1 \"Hire\"", "done"]]); b.PC.Targets = [Button("Hire")];
+            await b.Run(words); Assert.Single(b.Questions); Assert.Empty(b.PC.Log);
+        }
+    }
+
+    [Theory]
+    // A known word with an unknown one, or with an amount, is a new name.
+    [InlineData("Show interest")] [InlineData("Search and buy")] [InlineData("Back up")] [InlineData("Save my seat")] [InlineData("Play 5 credits")] [InlineData("Play 5")] [InlineData("Open")] [InlineData("Open file")] [InlineData("Create")] [InlineData("Add")]
+    [InlineData("Like all")] [InlineData("Sign in with Google")] [InlineData("Play for money")] [InlineData("+1")] [InlineData("500")] [InlineData("Y")] [InlineData("N")] [InlineData("Page 2 hire")] [InlineData("Hire (k)")] [InlineData("Hire button")] [InlineData("Hide post")] [InlineData("Uložit místo")]
+    public void AKnownWordInAnUnknownNameAsks(string label) => Assert.True(ClickAsks("button", label));
+
+    [Theory]
+    [InlineData("New tab Ctrl+T")] [InlineData("Play (k)")] [InlineData("Play keyboard shortcut k")] [InlineData("Undo (Ctrl+Z)")] [InlineData("Show 12 replies")] [InlineData("Notifications, 3 unread")] [InlineData("More options for Rainy Sunday")] [InlineData("Friday, December 25, 2026")] [InlineData("Open account menu")] [InlineData("Open…")]
+    public void KeysCountsAndDatesDoNotMakeANameUnknown(string label) => Assert.False(ClickAsks("button", label));
+
+    [Fact] public void ADayOrNumberAsksNextToACancel()
+    {
+        foreach (var name in new[] { "25", "December 25", "Not now" }) { Assert.False(ClickAsks("button", name)); Assert.True(ClickAsks("button", name, Browser, "Cancel")); }
+    }
+
+    [Fact] public void PlayWithATitleIsFreeInAPlayer()
+    {
+        Assert.False(ClickAsks("button", "Play Rainy Sunday", "Spotify.exe")); Assert.True(ClickAsks("button", "Play Rainy Sunday")); Assert.True(ClickAsks("button", "Hire", "Spotify.exe"));
+    }
+
+    [Fact] public void SettingsCardsAndTheCalculatorAreFree()
+    {
+        foreach (var (name, exe) in new[] { ("Sound Volume levels, output, input", "SystemSettings.exe"), ("Power & battery Sleep, battery usage, battery saver", "SystemSettings.exe"), ("Clear", "CalculatorApp.exe") })
+        {
+            Assert.False(ClickAsks("button", name, exe)); Assert.True(ClickAsks("button", name));
+        }
+        foreach (var name in new[] { "Pair", "Optimise", "Sound test", "Storage clean it up now" }) Assert.True(ClickAsks("button", name, "SystemSettings.exe"));
+    }
+
+    [Theory]
+    [InlineData("Hire")] [InlineData("Enter giveaway")] [InlineData("Start")] [InlineData("Cast vote")] [InlineData("Request money")] [InlineData("Let's go")] [InlineData("Count me in")] [InlineData("Claim yours now")] [InlineData("Yes, please")] [InlineData("Termin vereinbaren")] [InlineData("Jetzt mitmachen")] [InlineData("Participer")] [InlineData("Hlasovat")]
+    public void LinksThatSoundLikeActingAsk(string label)
+    {
+        Assert.True(ClickAsks("link", label)); Assert.False(ClickAsks("row", label)); Assert.True(ClickAsks("menu", label));
+    }
+
+    [Fact] public async Task ALinkQuestionSaysWhy() => Assert.Contains("This link may do more than open a page.", Assert.Single(await Click("Hire", "link")));
+
+    [Theory]
+    [InlineData("Anna Lee")] [InlineData("World")] [InlineData("Opening hours")] [InlineData("Start your day with a walk in the park")] [InlineData("Ship of Theseus, the oldest puzzle about change")] [InlineData("Tide tables")] [InlineData("About us")] [InlineData("maps.example.com")]
+    public void LinksThatNameThingsDoNotAsk(string label) => Assert.False(ClickAsks("link", label));
+
+    [Fact] public async Task AShortLinkBesideACancelAsks()
+    {
+        Assert.Empty(await Click("Harbour", "link")); Assert.Single(await Click("Harbour", "link", others: "Cancel")); Assert.Single(await Click("Harbour", "link", others: "Abbrechen"));
+        // Only right beside it: the menu of the page is not part of the dialog.
+        Assert.Empty(await Click("Harbour", "link", others: ["Menu", "Home", "Cancel"]));
+        Assert.Empty(await Click("Harbour walks for the whole family", "link", others: "Cancel"));
+    }
+
+    [Fact] public void AListItemOfOneOrTwoWordsThatActsAsks()
+    {
+        Assert.True(ClickAsks("listitem", "Eject")); Assert.True(ClickAsks("listitem", "Cast vote")); Assert.False(ClickAsks("listitem", "Start me up")); Assert.False(ClickAsks("listitem", "Anna Lee"));
     }
 
     // ---- oddly named buttons ----
@@ -116,7 +211,9 @@ public class SafetyTests
 
     [Fact] public async Task StartButtonsAskInCodeApps()
     {
-        foreach (var name in new[] { "Start", "Debug", "▶", "Einfügen" }) { Assert.Single(await Click(name, exe: "Code.exe")); Assert.Empty(await Click(name)); }
+        foreach (var name in new[] { "Play", "▶", "Abspielen" }) { Assert.Single(await Click(name, exe: "Code.exe")); Assert.Empty(await Click(name)); }
+        // The names no list knows ask everywhere. In a list only the first rule can catch them.
+        foreach (var name in new[] { "Debug the garden", "Start me up now", "Einfügen" }) { Assert.True(ClickAsks("row", name, "Code.exe")); Assert.False(ClickAsks("row", name)); }
     }
 
     // ---- roles ----
