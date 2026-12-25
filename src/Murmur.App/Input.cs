@@ -23,6 +23,7 @@ internal static class Input
     private static int touches;
 
     /// <summary>Called by the hook thread on every real key press or click of the owner, before the UI hears of it.</summary>
+    public static int Touches => Volatile.Read(ref touches);
     public static void OwnerTouched() => Interlocked.Increment(ref touches);
 
     private static bool ModifiersDown() => Desktop.HeldModifiers.Any(vk => (GetAsyncKeyState(vk) & 0x8000) != 0);
@@ -184,26 +185,34 @@ internal static class Input
     }
 
     /// <summary>
-    /// Types text as Unicode characters, so the keyboard layout does not matter. Line breaks and tabs are real keys, and the caller checks focus after each one.
+    /// Types text as Unicode characters, so the keyboard layout does not matter. Line breaks and tabs are real keys, and <c>afterKey</c> checks focus after each one that more text follows.
+    /// <c>keepUp</c> gets the letters sent so far, and waits when the app is behind; <paramref name="strict"/> asks it after every group.
     /// Small groups with a short gap let a stop land between them. Browsers, terminals and Electron apps drop characters that come
     /// too fast, so they get smaller groups (<see cref="Desktop.TypingPace"/>).
     /// </summary>
-    public static async Task Type(string text, Action stillOk, Func<Task> afterKey, CancellationToken token)
+    public static async Task Type(string text, Func<Task> stillOk, Func<char, int, Task> afterKey, Func<int, Task> keepUp, bool strict, CancellationToken token)
     {
         var (batch, gap) = Desktop.TypingPace(Front.Current()?.Exe);
         var group = new List<INPUT>();
+        int sent = 0, looked = 0;
         async Task Flush()
         {
             if (group.Count == 0) return;
             await Ready(token);
-            stillOk();
+            await stillOk();
             SendNow(group.ToArray());
+            sent += group.Count / 2;
             group.Clear();
         }
         var units = text.Replace("\r\n", "\n");
-        foreach (var c in units)
+        for (var n = 0; n < units.Length; n++)
         {
-            if (group.Count >= batch * 2) { await Flush(); await Task.Delay(gap, token); }
+            var c = units[n];
+            if (group.Count >= batch * 2)
+            {
+                await Flush(); await Task.Delay(gap, token);
+                if (strict || sent - looked >= TypingLead.Every) { await keepUp(sent); looked = sent; }
+            }
             // Enter and Tab can move focus, so each one goes out alone and the focus is read again before more text follows.
             if (c is '\n' or '\r' or '\t')
             {
@@ -212,7 +221,7 @@ internal static class Input
                 group.Add(Press(vk, false)); group.Add(Press(vk, true));
                 await Flush();
                 token.ThrowIfCancellationRequested();
-                await afterKey();
+                if (n + 1 < units.Length) { await afterKey(c, sent); looked = sent; }
                 continue;
             }
             group.Add(Key(0, false, c, KEYEVENTF_UNICODE));

@@ -62,6 +62,61 @@ public static class Settling
 /// </summary>
 public sealed record Glance(IReadOnlyList<int> Nodes, bool Whole);
 
+/// <summary>
+/// Keeps typing from running ahead of a slow app. Windows takes letters at any speed and hands them over when the app gets to them,
+/// so what an app has not shown yet still arrives after Stop. Typing compares its own count with the length of the field.
+/// </summary>
+public sealed class TypingLead
+{
+    /// <summary>Letters between two checks, and how many may still be on their way when typing goes on. Together with one batch they stay under 60.</summary>
+    public const int Every = 32, Most = 16;
+    /// <summary>A field that takes nothing for this long is full or changes the text. Then its length says nothing and typing goes on without it.</summary>
+    public const int StuckMs = 2000;
+
+    private int from;
+    private int? start, last;
+    private long since;
+
+    /// <summary>For a window with a password field: every group must have arrived before the next one goes out, and a field that takes nothing ends the typing.</summary>
+    public bool Strict { get; init; }
+    /// <summary>Set once a <see cref="Strict"/> field did not take the text, or does not tell what it holds.</summary>
+    public bool Lost { get; private set; }
+
+    /// <summary>The cursor is in a field of this length. Null when the app does not tell, then typing is never held back.</summary>
+    public void Restart(int sent, int? length, long nowMs) { from = sent; start = last = length; since = nowMs; Lost = Strict && length is null; }
+
+    /// <summary>True while the app has more than <see cref="Most"/> letters left to take. A field that cannot be read just now counts as no progress.</summary>
+    public bool Behind(int sent, int? length, long nowMs)
+    {
+        if (start is not { } was) return false;
+        // Shorter than before: a selection was replaced that the app had not told yet. Once the length holds still, it is the new start.
+        if (length < was)
+        {
+            if (length != last) { last = length; since = nowMs; return true; }
+            if (nowMs - since < 100) return true;
+            start = was = length.Value - (sent - from);
+        }
+        if (length is { } l && sent - from - (l - was) <= (Strict ? 0 : Most)) { last = l; since = nowMs; return false; }
+        if (length is not null && length != last) { last = length; since = nowMs; }
+        else if (nowMs - since > StuckMs) { start = null; Lost = Strict; return false; }
+        return true;
+    }
+}
+
+/// <summary>Which keys can put the cursor somewhere else. Everything counts that is not known to stay in the field.</summary>
+public static class Cursor
+{
+    private static readonly HashSet<string> Stays = new() { "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "delete", "forwarddelete" };
+    private static readonly HashSet<string> Edits = new() { "ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+shift+z", "ctrl+s" };
+
+    public static bool Moves(IReadOnlyList<string> keys)
+    {
+        if (Edits.Contains(string.Join("+", keys))) return false;
+        // With Shift or Ctrl these select or jump, but only inside the field.
+        return !(keys.Count > 0 && (Stays.Contains(keys[^1]) || (keys[^1].Length == 1 && keys.Count == 1)) && keys.Take(keys.Count - 1).All(k => k is "shift" or "ctrl"));
+    }
+}
+
 /// <summary>When an app that open started counts as being in front.</summary>
 public static class Launch
 {
