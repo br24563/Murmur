@@ -191,7 +191,7 @@ internal sealed class WinHands : IHands, IDisposable
         switch (hit)
         {
             case Screen.Hit.Clear:
-                Input.Click(point);
+                Input.Click(point, token: token);
                 if (item.Target.IsField || item.Target.Role == "password")
                 {
                     doubt = new(null, item.Element, Input.Touches);

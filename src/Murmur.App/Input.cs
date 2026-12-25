@@ -23,8 +23,8 @@ internal static class Input
     private static int touches;
 
     /// <summary>Called by the hook thread on every real key press or click of the owner, before the UI hears of it.</summary>
-    public static int Touches => Volatile.Read(ref touches);
     public static void OwnerTouched() => Interlocked.Increment(ref touches);
+    public static int Touches => Volatile.Read(ref touches);
 
     private static bool ModifiersDown() => Desktop.HeldModifiers.Any(vk => (GetAsyncKeyState(vk) & 0x8000) != 0);
 
@@ -84,8 +84,6 @@ internal static class Input
         if (Volatile.Read(ref touches) != since) throw new OperationCanceledException("The owner took over.");
     }
 
-    private static void Send(params INPUT[] inputs) => Send(CancellationToken.None, inputs);
-
     private static void Send(CancellationToken token, params INPUT[] inputs)
     {
         if (inputs.Length == 0) return;
@@ -93,13 +91,23 @@ internal static class Input
         SendNow(inputs);
     }
 
-    /// <summary>Sends at once, even while the owner holds a modifier. Only for blank keys and Alt taps that never reach an app as text.</summary>
+    /// <summary>Sends at once, even while the owner holds a modifier. Only for blank keys, Alt taps and mouse moves, which mean the same with one.</summary>
     private static void SendNow(params INPUT[] inputs)
     {
         if (inputs.Length == 0) return;
         var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         // UIPI blocks input to apps that run as administrator without an error, so that case is checked before any step.
-        if (sent != inputs.Length) throw new Halt("Windows refused the input event.");
+        if (sent == inputs.Length) return;
+        // Only part of it went in: let go of what went down, or a Ctrl or a mouse button stays pressed.
+        var held = new List<INPUT>();
+        foreach (var i in inputs.Take((int)sent))
+        {
+            if (i.type != INPUT_KEYBOARD) { if (i.u.mi.dwFlags is MOUSEEVENTF_LEFTDOWN or MOUSEEVENTF_RIGHTDOWN) held.Add(Mouse(i.u.mi.dwFlags << 1)); else if (i.u.mi.dwFlags is MOUSEEVENTF_LEFTUP or MOUSEEVENTF_RIGHTUP) held.Clear(); }
+            else if ((i.u.ki.dwFlags & KEYEVENTF_KEYUP) == 0) { var up = i; up.u.ki.dwFlags |= KEYEVENTF_KEYUP; held.Add(up); }
+            else held.RemoveAll(h => h.u.ki.wVk == i.u.ki.wVk && h.u.ki.wScan == i.u.ki.wScan);
+        }
+        if (held.Count > 0) SendInput((uint)held.Count, held.ToArray(), Marshal.SizeOf<INPUT>());
+        throw new Halt("Windows refused the input event.");
     }
 
     private static INPUT Mouse(uint flags, int dx = 0, int dy = 0, int data = 0) => new()
@@ -126,7 +134,8 @@ internal static class Input
 
     public static void Click(PointD p, int count = 1, bool right = false, CancellationToken token = default)
     {
-        var (down, up) = right ? (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) : (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+        // With the buttons swapped in Windows, its "left" event is the owner's right button.
+        var (down, up) = right != (GetSystemMetrics(SM_SWAPBUTTON) != 0) ? (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) : (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
         var list = new List<INPUT> { MoveTo(p) };
         for (int n = 0; n < Math.Max(1, count); n++) { list.Add(Mouse(down)); list.Add(Mouse(up)); }
         Send(token, list.ToArray());
@@ -198,8 +207,8 @@ internal static class Input
         async Task Flush()
         {
             if (group.Count == 0) return;
-            await Ready(token);
-            await stillOk();
+            // The look takes a moment, in which the owner may press Ctrl: Enter would become Ctrl+Enter.
+            do { await Ready(token); await stillOk(); } while (ModifiersDown());
             SendNow(group.ToArray());
             sent += group.Count / 2;
             group.Clear();
@@ -208,7 +217,8 @@ internal static class Input
         for (var n = 0; n < units.Length; n++)
         {
             var c = units[n];
-            if (group.Count >= batch * 2)
+            // Never between the two halves of an emoji.
+            if (group.Count >= batch * 2 && !char.IsLowSurrogate(c))
             {
                 await Flush(); await Task.Delay(gap, token);
                 if (strict || sent - looked >= TypingLead.Every) { await keepUp(sent); looked = sent; }
@@ -269,7 +279,7 @@ internal static class Input
         var home = Pointer;
         if (window.Contains(home)) return null;
         var at = new PointD(window.X + window.Width / 2, window.Y + window.Height / 2);
-        Send(MoveTo(at));
+        SendNow(MoveTo(at));
         return (home, at);
     }
 
@@ -290,7 +300,7 @@ internal static class Input
             {
                 token.ThrowIfCancellationRequested();
                 var part = Math.Clamp(left, -6, 6);
-                Send(Mouse(MOUSEEVENTF_WHEEL, data: -part * 40));
+                Send(token, Mouse(MOUSEEVENTF_WHEEL, data: -part * 40));
                 left -= part;
                 if (left != 0) await Task.Delay(8, token);
             }
@@ -301,7 +311,7 @@ internal static class Input
             {
                 var now = Pointer;
                 if (Math.Abs(now.X - a.At.X) <= 2 && Math.Abs(now.Y - a.At.Y) <= 2)
-                    try { Send(MoveTo(a.Home)); } catch (Halt) { }
+                    try { SendNow(MoveTo(a.Home)); } catch (Halt) { }
             }
         }
     }
