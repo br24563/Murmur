@@ -32,6 +32,7 @@ public class CodexTests
             rows = [{"name": f, "enabled": f in on} for f in ["shell_tool", "brand_new_tool", "unified_exec", "item_ids"]]
             if mode == "nolist": send(id=i, error={"message": "unknown method"})
             else: send(id=i, result={"data": rows if mode != "emptylist" else [], "nextCursor": "more" if mode == "halflist" else None})
+        elif name == "account/read" and mode == "noaccount": send(id=i, error={"message": "the settings are broken"})
         elif name == "account/read": send(id=i, result={"account": {"type": "apiKey" if mode == "key" else "chatgpt"}})
         elif name == "thread/start":
             if mode == "slow":   # the test says when the thread is ready, so a busy computer changes nothing
@@ -93,8 +94,14 @@ public class CodexTests
         Assert.True(r.Running);
     }
 
-    /// <summary>Codex reads settings from the folder it runs in as well, so the list of servers is read there too.</summary>
-    [Fact] public async Task AServerFromAProjectFileIsOff() { if (!Skip) Assert.Contains("mcp_servers.fromproject.enabled=false", (await Ask("project")).Args); }
+    /// <summary>Codex reads settings from the folder it runs in as well. So that folder is not trusted, and the list of servers is read there too.</summary>
+    [Fact] public async Task AProjectFileCountsForNothing()
+    {
+        if (Skip) return;
+        var args = (await Ask("project")).Args; Assert.Contains("mcp_servers.fromproject.enabled=false", args); Assert.Contains("trust_level=\\\"untrusted\\\"", args);
+    }
+
+    [Fact] public async Task ItTellsWhyTheAccountCannotBeRead() { if (!Skip) Assert.Contains("the settings are broken", (await Ask("noaccount")).Error); }
 
     [Fact] public async Task TwoMessagesAreTwoLines() { if (!Skip) Assert.Equal(["see", "see"], (await Ask("parts")).Lines); }
 

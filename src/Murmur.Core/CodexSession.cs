@@ -213,9 +213,11 @@ public sealed class CodexSession(string effort, string folder, IEnumerable<strin
         var said = (Run(path, ["--version"], folder: folder) ?? "").Trim();
         var version = Regex.Match(said, @"\Acodex-cli (([0-9]+\.[0-9]+)\.[0-9]+)\z") is { Success: true } m && Checked.Contains(m.Groups[2].Value) ? m.Groups[1].Value : Trial is not null && said == "codex-cli " + Trial ? Trial : null;
         if (version is null) throw new BrainError($"Murmur is checked with Codex {string.Join(" and ", Checked)}, and this is {(said.Length == 0 ? "an unknown version" : Text.Prefix(said, 40))}, so I did not start it.");
-        var listed = Features(path, [], folder);
+        // Codex reads settings from the folder it runs in as well, once that is marked as trusted. For Murmur it never is.
+        string[] alone = ["-c", $"projects={{{JsonSerializer.Serialize(Path.GetFullPath(folder), Json)}={{trust_level=\"untrusted\"}}}}"];
+        var listed = Features(path, alone, folder);
         if (!listed.ContainsKey("shell_tool")) throw new BrainError("This version of Codex is not supported. Update Codex and try again.");
-        var disable = listed.Keys.Order(StringComparer.Ordinal).SelectMany(f => new[] { "--disable", f }).ToArray();
+        var disable = listed.Keys.Order(StringComparer.Ordinal).SelectMany(f => new[] { "--disable", f }).Concat(alone).ToArray();
         var after = Features(path, disable, folder);
         if (!after.ContainsKey("shell_tool") || StillOn(after) is { Length: > 0 }) throw new BrainError($"I could not switch off the tools in Codex {version} ({StillOn(after)}), so I did not start it.");
         JsonArray? servers = null;
@@ -241,10 +243,11 @@ public sealed class CodexSession(string effort, string folder, IEnumerable<strin
                 // The running program names its own version.
                 if ((string?)result["userAgent"] is not { } agent || !agent.StartsWith($"murmur/{version} ", StringComparison.Ordinal)) { Teardown(new BrainError("Codex was updated while I was starting it. Try again.")); return; }
                 Send(new JsonObject { ["method"] = "initialized", ["params"] = new JsonObject() });
-                Request("account/read", new JsonObject { ["refreshToken"] = false }, (account, _) =>
+                Request("account/read", new JsonObject { ["refreshToken"] = false }, (account, wrong) =>
                 {
+                    if (account is null) { Teardown(new BrainError(wrong ?? "Codex did not start.")); return; }
                     // An API key sign-in would cost money per request, which is not what was chosen.
-                    if ((string?)(account?["account"] as JsonObject)?["type"] != "chatgpt") { Teardown(new BrainError("Codex is not signed in with ChatGPT. Open PowerShell and run: codex login")); return; }
+                    if ((string?)(account["account"] as JsonObject)?["type"] != "chatgpt") { Teardown(new BrainError("Codex is not signed in with ChatGPT. Open PowerShell and run: codex login")); return; }
                     ready = true;
                     var next = waiting.ToList(); waiting.Clear();
                     next.ForEach(Begin);
@@ -355,7 +358,7 @@ public sealed class CodexSession(string effort, string folder, IEnumerable<strin
     {
         var info = new ProcessStartInfo(path)
         {
-            // Codex reads settings from the folder it runs in as well, so every command runs in the same one.
+            // Every command runs in the folder of the session, so all of them see the same settings.
             WorkingDirectory = folder ?? "", UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false),
         };
