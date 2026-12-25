@@ -31,8 +31,9 @@ Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Resul
 | 3 | Claude quality | done, pull request 2 | |
 | 4 | Inherited Windows code | done, pull request 5 | |
 | 5 | ChatGPT test | done, pull request 8 | |
-| 6 | Speed and first use | in progress, work/speed-first-use | all of src/Murmur.App, ClaudeSession.cs, GeminiSession.cs, Choice.cs, SpeechInstall.cs, Router.cs, WindowsRules.cs, Desktop.cs, tools/quality, check.yml, devices.yml, README.md |
-| 7 | Packaging | last | |
+| 4b | One hang of the device check right after a screen change | in progress, work/screen-change | Overlay.cs, DeviceCheck.cs, devices.yml |
+| 6 | Speed and first use | done, pull request 10 | |
+| 7 | Packaging | in progress, work/packaging | the rest of src/Murmur.App, workflows, README.md, docs/TROUBLESHOOTING.md |
 | - | New speech files | ready, draft pull request 7, WAITS FOR THE OWNER'S YES | SpeechModels.cs |
 
 Sub-sessions report to the lead session. If the lead changes, the new lead reads the open pull requests and branches `work/*` and goes on from there.
@@ -46,16 +47,17 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 - Workstream 4: talk key never stuck, AltGr, Yes counts only after half a second, whole questions in sight, downloads that go on, damaged model noticed, swapped mouse buttons. Own check "Check keys, microphone and bar" on x64 and ARM64. The microphone code was largely rewritten and never met a real microphone.
 - Workstream 2b: a button or menu item asks unless its whole name is known to be harmless. The lead tried 154 risky names of its own: none got through on buttons and menu items (only Reply and Copy link are free). 124 rules broken on purpose, all noticed.
 - Workstream 5: tools/codex-check asks the real codex.exe 0.179.0, 0.180.0 and 0.181.0-alpha.22 for every tool on Windows (run 51732467213, green three times). With normal settings the tools worked, with Murmur's settings nothing ran. Closed on the way: a second AI, the owner's notify program, a trusted project's MCP server, versions that were never checked. 0.181 is not listed, because it is a test version.
+- Workstream 6: reading speech takes a quarter to two fifths less time (3 s of speech: about 225 ms before, 155 ms now, on GitHub's machine), the turn after Claude's process is replaced no longer waits for it, a File Explorer window counts only with its files, clearer first-use messages. Table in tools/quality/RESULTS.md and in the "speed" part of the Windows check.
 
 ## Known faults and limits
+- "Check keys, microphone and bar" hung once on main right after a screen change (run 51734410660). Not known yet whether Murmur can freeze there. Workstream 4b.
 - New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. It is the same model in two files instead of one: 1,234 fingerprint lines equal, compared by workstream 4 and again by the lead. The owner has been asked whether to accept the new fingerprints. Any edit of SpeechModels.cs drops the model cache of the check.
 - Links in languages that no list knows ("Köp nu") and unknown names on tabs, rows, checkboxes and radios do not ask.
 - If a page itself moves the cursor into a password field during typing, up to 4 letters in browsers and 8 elsewhere can land, more if the field appears after typing began.
-- `tools/quality -- check` says 2 wrong since pull request 9, because the engine asks earlier: h-control-names needs "yes": true, a-h-calendar another bad sample.
 
 ## Decisions
 - The shorter prompt from workstream 3 is not used: its numbers were not better beyond the noise. It is in commit f59bec9 of pull request 2.
-- Claude requests: at most 600 in all. Workstream 3 may use 500; 100 are kept for workstream 6. Used so far: 451 by workstream 3. Workstream 6 may use 100.
+- Claude requests: at most 600 in all. Workstream 3 may use 500; 100 are kept for workstream 6. Used: 536 (451 by workstream 3, 85 by workstream 6). Nothing left to do needs more.
 - The plan's 5-hour usage limit ended two sessions once (05:07 UTC). They go on when told to after the reset. Push after each step.
 
 ## Open questions for the owner
