@@ -132,7 +132,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                     {
                         // Words before the first step are ignored. After it, an unreadable line stops this plan.
                         if (!started) continue;
-                        if (++slips > 3) throw new Halt("I got a plan I could not read, so I stopped.");
+                        if (++slips > 3) throw new Halt("I could not follow the AI's answer, so I stopped. Try again, or say it another way.");
                         history.Add("stopped: a line was not a step"); again = true;
                         continue;
                     }
@@ -199,7 +199,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             if (!started)
             {
                 // A fast model sometimes answers in a sentence. It gets one more turn.
-                if (written.Count == 0 || wordsOnly) throw new Halt("I got a plan I could not read, so I stopped.");
+                if (written.Count == 0 || wordsOnly) throw new Halt("I could not follow the AI's answer, so I stopped. Try again, or say it another way.");
                 wordsOnly = again = true;
                 history.Add("stopped: the reply had words but no step. Write only step lines; give an answer as say \"...\" then done");
             }
@@ -207,7 +207,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             if (!again && ++slips > 3) throw new Halt("The plan broke off part way, so I stopped. Check the screen.");
             if (harder)
             {
-                if (brain == strong) throw new Halt("That one is too hard for now.");
+                if (brain == strong) throw new Halt("That is too hard for me in one go. Try asking for one part of it.");
                 brain = strong; Show("Thinking harder");
             }
             // The same plan on the same screen again means it is stuck. A page that scrolled is not the same, also when it shows no controls.
@@ -215,14 +215,14 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             before = written; listed = sight.Targets;
             if (repeats >= 2)
             {
-                if (brain == strong) throw new Halt(lastMiss ?? "I was not getting any further, so I stopped.");
+                if (brain == strong) throw new Halt(lastMiss ?? "I was not getting any further, so I stopped. Try one smaller step.");
                 brain = strong; repeats = 0; Show("Trying another way");
                 history.Add("stuck: the same steps changed nothing, so find another way");
             }
             sight = moved ? await hands.Settle(job.Token) : await hands.Look(job.Token);
             if (reading) foreach (var line in await hands.Words(job.Token)) if (!text.Contains(line)) text.Add(line);
         }
-        throw new Halt(lastMiss ?? "I ran out of tries, so I stopped.");
+        throw new Halt(lastMiss ?? "I ran out of tries, so I stopped. Check the screen, then ask for what is left.");
     }
 
     /// <summary>
