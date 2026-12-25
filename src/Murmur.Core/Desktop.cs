@@ -93,7 +93,7 @@ public static class Desktop
 
     /// <summary>
     /// How many threads read the words. Two threads that share one core get in each other's way, so never more than there are cores.
-    /// Measured on a PC with 2 cores and 4 processors: 2 threads take 13 to 17% less time than 3.
+    /// Measured on GitHub's machine with 2 cores and 4 processors: 2 threads take a fifth to a third less time than 3.
     /// </summary>
     public static int SpeechThreads(int processors, int? cores) => Math.Max(2, Math.Min(AudioMath.Threads(processors), cores ?? int.MaxValue));
 

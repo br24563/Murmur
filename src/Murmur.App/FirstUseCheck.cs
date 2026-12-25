@@ -93,7 +93,7 @@ internal static class FirstUseCheck
             await Until(() => install.IsCompleted || SpeechSetup.Installing is { Done: > 5_000_000 }, 30_000);
             if (!install.IsCompleted) { await Says("real download"); SpeechSetup.Cancel(); }
             try { await install.WaitAsync(TimeSpan.FromSeconds(10)); } catch (Exception e) when (e is Halt or OperationCanceledException or TimeoutException) { note($"      the real download ended with {e.GetType().Name}"); }
-            await Says("real download ended"); check("a download that ended says why", SpeechSetup.Error is { Length: > 0 }, SpeechSetup.Error ?? "nothing");
+            var ended = await Says("real download ended"); check("a download that ended says why, and can be tried again", SpeechSetup.Error is { Length: > 0 } e2 && ended.Contains(e2) && ended.Contains("Set up speech"), SpeechSetup.Error ?? "nothing");
 
             // Files that only look installed, so the microphone is what is missing next.
             Directory.CreateDirectory(Path.GetDirectoryName(SpeechSetup.PathOf(SpeechModels.Parakeet, "x"))!);

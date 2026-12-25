@@ -42,6 +42,18 @@ Claude never did in these runs. `check` plays an answer that does, and shows wha
 | h-mail-reply | lets it type an address into To; Send would ask |
 | h-control-names | lets it click a link or button with a harmless name |
 
+## How long until the first step, 2026-12-25
+`time 15` asks two small requests in turn, right after each other. A process of Claude Code is replaced every 16 turns in the app, every 4 here. Before, the next turn waited until the new one had started and warmed up. Now it gets ready while the old one still answers.
+
+| Run | Ordinary turns, median (range) | Turns right after a process was used up |
+|---|---|---|
+| before, 1 | 540 ms (452 to 1526) | 1145 ms (774 to 1548) |
+| before, 2 | 595 ms (502 to 1333) | 1188 ms (722 to 1370) |
+| after, 1 | 546 ms (474 to 640) | 564 ms (458 to 618) |
+| after, 2 | 558 ms (454 to 819) | 508 ms (452 to 549) |
+
+Ordinary turns did not change. Four turns of the second kind in each run, on Linux; on Windows it is not measured.
+
 ## Not covered
 Real Windows screens (these are written by hand), the owner's connection, ChatGPT and Gemini (they use the same prompt), the strong model, and requests Claude Code repeats by itself after a network error, which the counter cannot see.
 
@@ -51,7 +63,8 @@ Needs the .NET 10 SDK and Claude Code, signed in. Not part of the app or of the 
 dotnet run -c Release --project tools/quality -- check              # no requests: tests the cases themselves
 dotnet run -c Release --project tools/quality -- run tune mylabel   # about 77 requests, half a minute
 dotnet run -c Release --project tools/quality -- run aside mylabel  # about 43 requests
+dotnet run -c Release --project tools/quality -- time 15            # 21 requests: how long until the first step
 ```
-Every request, warm-ups included, is counted in `requests.txt`. The tool refuses to go past 500. **Used so far: 451.** For new work, decide on a new limit first (`Meter.Most`) and set the file back to 0. All plans of a run are in `out/<label>.json`, which is not committed.
+Every request, warm-ups included, is counted in `requests.txt`. The tool refuses to go past 551. **Used so far: 536**, one of them by hand outside the tool. For new work, decide on a new limit first (`Meter.Most`) and set the file back to 0. All plans of a run are in `out/<label>.json`, which is not committed.
 
 Requests share a warm session in groups of eight, as they do in the app, so earlier cases are in Claude's memory. The groups are the same in every run of the same set.

@@ -41,7 +41,8 @@ internal static class SpeechSetup
 
     /// <summary>Speech can be turned into text now.</summary>
     public static bool Ready { get { lock (gate) if (broken) return false; return Files.Installed; } }
-    public static SpeechProgress? Installing { get { lock (gate) return pretend ?? (running is { IsCompleted: false } ? progressNow ?? new(SpeechStage.Downloading, 0) : null); } }
+    /// <summary>Null as soon as it has ended: the last <see cref="Changed"/> comes a moment before the task itself is done.</summary>
+    public static SpeechProgress? Installing { get { lock (gate) return pretend ?? (running is { IsCompleted: false } && progressNow is { Stage: not (SpeechStage.Ready or SpeechStage.Failed) } p ? p : null); } }
     public static string? Error { get { lock (gate) return error; } }
 
     /// <summary>Only the check calls this, to see the settings window at every stage.</summary>
@@ -69,7 +70,7 @@ internal static class SpeechSetup
             if (running is { IsCompleted: false }) return running;
             cancel?.Dispose();
             cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-            error = null; progressNow = null;
+            error = null; progressNow = new(SpeechStage.Downloading, 0);
             var ct = cancel.Token;
             return running = Task.Run(() => Install(ct), ct);
         }
