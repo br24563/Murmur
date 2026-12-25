@@ -25,11 +25,6 @@ jobs:
         run: dotnet test tests/Murmur.Core.Tests -c Release
       - name: Make the app
         run: dotnet publish src/Murmur.App -c Release -r win-x64 --self-contained true -o out/Murmur
-      - uses: actions/upload-artifact@v4
-        if: matrix.part == 'notepad'
-        with:
-          name: Murmur-win-x64
-          path: out/Murmur
       - name: Speech model from the last run
         if: matrix.part == 'notepad' || matrix.part == 'speed'
         uses: actions/cache@v4

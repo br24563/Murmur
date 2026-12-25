@@ -8,5 +8,13 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
     <WarningsAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+    <!-- Line numbers for the log are inside the program, not in files next to it. -->
+    <DebugType>embedded</DebugType>
+    <!-- Murmur is in English, so the libraries' other languages stay out. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <!-- A Release build, on any PC, names no folder of that PC, and the same commit gives the same files. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
 </Project>

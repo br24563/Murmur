@@ -11,6 +11,8 @@ namespace Murmur.App;
 internal sealed class Controller(Dispatcher ui) : IDisposable
 {
     public Settings Settings { get; } = Settings.Load();
+    /// <summary>Started by Windows: no window opens by itself.</summary>
+    public bool Quiet { get; init; }
     public WinHands Hands { get; } = new();
     private readonly Speech speech = new();
     private Runner? runner;
@@ -72,7 +74,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
             hooks.TalkJoined += DropTalk;
             hooks.Touched += Touched;
             hooks.Front += hwnd => Hands.LastApp = hwnd;
-            hooks.Health += why => { window?.Refresh(); if (why is not null) OpenSettings(); };
+            hooks.Health += why => { window?.Refresh(); if (why is null) return; if (Quiet) Tell(why, true); else OpenSettings(); };
             if (Front.Current() is { } f) Hands.LastApp = f.Hwnd;
         });
         Try("start messages", () =>
@@ -85,7 +87,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         speech.DeviceId = Settings.Microphone;
         speech.Lost += why => ui.BeginInvoke(() => { if (micOn) { DropTalk(); Tell(why, true); } });
         _ = Begin();
-        if (!SpeechSetup.Ready) ui.BeginInvoke(OpenSettings, DispatcherPriority.ApplicationIdle);
+        if (!SpeechSetup.Ready && !Quiet) ui.BeginInvoke(OpenSettings, DispatcherPriority.ApplicationIdle);
     }
 
     private static void Try(string part, Action start) { try { start(); } catch (Exception e) { AppLog.Error(part, e); } }
@@ -96,7 +98,7 @@ internal sealed class Controller(Dispatcher ui) : IDisposable
         catch (Exception e) { AppLog.Error("apps", e); apps = []; }
         LoadAI();
         await Refresh();
-        if (Setups.TryGetValue(Settings.AI, out var s) && s != Setup.Ready) OpenSettings();
+        if (!Quiet && Setups.TryGetValue(Settings.AI, out var s) && s != Setup.Ready) OpenSettings();
     }
 
     private nint OnMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
