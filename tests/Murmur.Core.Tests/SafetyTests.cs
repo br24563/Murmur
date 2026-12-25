@@ -187,6 +187,9 @@ public class SafetyTests
             var b = new Bench([["key tab", "key " + key, "done"]]); b.PC.Focused = Button("Delete account");
             await b.Run("go on with it"); Assert.Contains("“Delete account”", Assert.Single(b.Questions));
         }
+        // A date in a file list is not a message.
+        var d = new Bench([["key return", "done"]]); d.PC.Focused = new("listitem", "Holiday"); d.PC.Held = [(Field("Date modified"), "12/25/2026")];
+        await d.Run("go on with it"); Assert.Equal(["Press Return on “Holiday”? It can send or submit."], d.Questions);
         var c = new Bench([["key return", "done"]]); c.PC.Focused = Field("Address");
         c.PC.Held = [(new("textarea", "Comment"), "a much longer text that is somewhere else"), (Field("Address"), "evil.example/x")];
         await c.Run("go on with it"); Assert.Contains("“evil.example/x”", Assert.Single(c.Questions));

@@ -40,8 +40,8 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         public readonly List<string> History = [], Searched = [];
         public string? Said;
         public bool Retyped, Doubted;
-        /// <summary>The last step can have moved the keyboard, from this control.</summary>
-        public (bool Can, Target? From) Moved;
+        /// <summary>The last step can have moved the keyboard: away from one control, or by a click on another.</summary>
+        public (bool Can, Target? From, Target? Clicked) Moved;
     }
 
     /// <summary>Cancel the token to stop. That also ends an open question.</summary>
@@ -273,7 +273,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         {
             case Step.Click c:
                 var target = At(c.N, sight);
-                job.Moved = (true, await hands.Focus(token));
+                job.Moved = (true, null, target);
                 return await Click(c.N - 1, sight, token) ? $"clicked {target.Role} {Prompt.Quote(target.Label, 50)}" : null;
             case Step.Type t:
             {
@@ -319,13 +319,13 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 {
                     var fields = await hands.Fields(token);
                     if (Safety.RunsDanger(fields, focus, sight.Exe)) throw new Halt("That line is a dangerous shell command.");
-                    detail = Safety.SendDetail(fields, focus, Safety.RunsCode(sight.Exe) ? 300 : 60);
+                    if (focus is null || focus.IsField || Safety.Sends(focus.Label)) detail = Safety.SendDetail(fields, focus, Safety.RunsCode(sight.Exe) ? 300 : 60);
                 }
                 await Checked(verdict, detail, focus, sight, token);
                 if (letter is not null) Typed(sight, letter);
                 Front(sight, token);
                 await hands.Press(k.Keys, token);
-                if (k.Keys[^1] is "tab" or "return" or "escape" || k.Keys.Contains("alt")) job.Moved = (true, focus);
+                if (k.Keys[^1] is "tab" or "return" or "escape" || k.Keys.Contains("alt")) job.Moved = (true, focus, null);
                 return "pressed " + string.Join("+", k.Keys);
             }
             case Step.Scroll s:
@@ -353,7 +353,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
             if (piece.Length > 0) await hands.Type(piece, sight, fresh, token);
             fresh = false;
             if (tab) { Front(sight, token); await hands.Press(["tab"], token); }
-            job.Moved = (true, focus);
+            job.Moved = (true, focus, null);
             if (rest.Length == 0) return;
             var now = await Settled(job) ?? throw new Miss("I can't tell where the cursor went, so I typed only the first part. Type into each field by its number.");
             if (Safety.Secret(now)) throw new Halt(Safety.NoPassword);
@@ -372,10 +372,11 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
     /// </summary>
     private async Task<Target?> Settled(Job job)
     {
-        var (can, from) = job.Moved;
+        var (can, from, clicked) = job.Moved;
         job.Moved = default;
         var now = await hands.Focus(job.Token);
-        if (!can) return now;
+        if (!can || (clicked is not null && Safety.Same(now, clicked))) return now;
+        if (clicked is not null) from = now;
         for (var n = 0; n < 6 && Safety.Same(now, from); n++) { await hands.Pause(100, job.Token); now = await hands.Focus(job.Token); }
         for (var n = 0; n < 5 && !Safety.Same(now, from); n++)
         {
