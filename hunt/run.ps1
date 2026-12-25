@@ -10,7 +10,7 @@ foreach ($n in 1..15) {
   $next = Start-Process out/Murmur/Murmur.exe -ArgumentList $env:QUIET -PassThru; $env:HUNT_BY = $env2
   $gone = $p.WaitForExit(10000); $ms = $q.ElapsedMilliseconds; if ($ms -gt $max) { $max = $ms }
   Start-Sleep 4; $runs = -not $next.HasExited -and (Test-Path "$PWD\next-$n.txt")
-  if (-not $gone -or -not $runs -or $p.ExitCode -ne 0 -or (Select-String -Quiet "ERROR |False" $f)) { $bad++ }
+  if (-not $gone -or -not $runs -or $p.ExitCode -ne 0 -or (Select-String -Quiet "ERROR |answers False|ended False|icon there True|thread False" $f)) { $bad++ }
   if ($n -le 2) { Get-Content $f, "$PWD\next-$n.txt"; Write-Host "gone $gone after $ms ms, code $($p.ExitCode), next runs $runs" }
   if (-not $gone) { $p.Kill($true) }; if (-not $next.HasExited) { $next.Kill($true) }; Start-Sleep -Milliseconds 300
 }
