@@ -40,6 +40,7 @@ public class CodexTests
                 for _ in range(1000):
                     if os.path.exists(go): break
                     time.sleep(0.01)
+            if mode == "dies": sys.exit()
             if mode == "mcpstart": event("mcpServer/startupStatus/updated", name="new", status="starting")
             send(id=i, result={"thread": {"id": "t1"}, "approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess" if mode == "open" else "readOnly"}})
         elif name == "turn/start":
@@ -108,10 +109,11 @@ public class CodexTests
     [Theory, InlineData("old"), InlineData("odd"), InlineData("key"), InlineData("stuck"), InlineData("open"), InlineData("shell"), InlineData("code"), InlineData("newer"),
      InlineData("newerclean"), InlineData("noversion"), InlineData("longversion"), InlineData("oddversion"), InlineData("early"), InlineData("twolines"),
      InlineData("newtool"), InlineData("turned"), InlineData("newrunning"), InlineData("nolist"), InlineData("emptylist"), InlineData("halflist"),
-     InlineData("swapped"), InlineData("noagent"), InlineData("replaced"), InlineData("mcpstart")]
+     InlineData("swapped"), InlineData("noagent"), InlineData("replaced"), InlineData("mcpstart"), InlineData("dies")]
     public async Task ItDoesNotStartWhenSomethingIsOff(string mode)
     {
         if (Skip) return;
-        var r = await Ask(mode); Assert.Empty(r.Lines); Assert.NotNull(r.Error); Assert.False(r.Asked);
+        var began = Environment.TickCount64;
+        var r = await Ask(mode); Assert.Empty(r.Lines); Assert.True(Environment.TickCount64 - began < 20_000, "the reason came late"); Assert.NotNull(r.Error); Assert.False(r.Asked);
     }
 }
