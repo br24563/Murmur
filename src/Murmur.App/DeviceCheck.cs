@@ -248,16 +248,17 @@ internal static class DeviceCheck
     private static async Task Gone(Action<string, bool, string> check)
     {
         using var automation = new FlaUI.UIA3.UIA3Automation();
-        // Another program's control, so it is really gone when the program ends.
-        using var other = Process.Start(new ProcessStartInfo("notepad.exe"))!;
-        await Until(() => Front.Current()?.Exe.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) == true, 8000);
-        if (Front.Current() is not { } f || !f.Exe.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase)) { check("a control that is gone", false, "Notepad did not come to the front"); return; }
-        var (old, live, equal) = await Task.Run(() => { var a = automation.FromHandle(f.Hwnd); return (a.FindFirstChild(), automation.GetDesktop(), Screen.Same(a, automation.FromHandle(f.Hwnd))); });
-        using (var p = Process.GetProcessById(f.Pid)) { p.Kill(); await p.WaitForExitAsync(); }
-        await Task.Delay(300);
-        var raw = await Task.Run(() => { try { return live.Equals(old).ToString(); } catch (Exception e) { return $"{e.GetType().Name} {e.HResult:x}"; } });
-        var same = await Task.Run(() => Screen.Same(live, old));
-        check("comparing with a control that is gone does not fail", equal == true && same != true, $"a live one with itself {equal}, with a gone one {(same is null ? "cannot tell" : same.ToString())}, Windows itself: {raw}");
+        var (stays, goes) = (new TextBox { Text = "stays" }, new TextBox { Text = "goes" }); var panel = new StackPanel { Children = { stays, goes } };
+        var window = new Window { Width = 300, Height = 200, Title = "Gone", Content = panel }; window.Show(); await Task.Delay(300);
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        var fields = await Task.Run(() => automation.FromHandle(hwnd).FindAllChildren(c => c.ByControlType(FlaUI.Core.Definitions.ControlType.Edit)));
+        if (fields.Length != 2) { check("a control that is gone", false, $"{fields.Length} fields"); window.Close(); return; }
+        var (itself, other) = await Task.Run(() => (Screen.Same(fields[1], fields[1]), Screen.Same(fields[0], fields[1])));
+        panel.Children.Remove(goes); goes = null; await Task.Delay(100); GC.Collect(); GC.WaitForPendingFinalizers(); await Task.Delay(300);
+        var raw = await Task.Run(() => { try { return fields[0].Equals(fields[1]).ToString(); } catch (Exception e) { return $"{e.GetType().Name} {e.HResult:x}"; } });
+        var same = await Task.Run(() => Screen.Same(fields[0], fields[1]));
+        check("comparing with a control that is gone does not fail", itself == true && other == false && same != true, $"itself {itself}, another {other}, a gone one {(same is null ? "cannot tell" : same.ToString())}, Windows itself says {raw}");
+        window.Close();
     }
 
     private static async Task SpeechFiles(Action<string, bool, string> check)

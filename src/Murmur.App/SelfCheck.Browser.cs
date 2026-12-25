@@ -193,7 +193,9 @@ internal static partial class SelfCheck
             });
             await Part("notice", async () =>
             {
-                var says = await hands.Words(CancellationToken.None);
+                // A browser that just opened a page tells late what is on it.
+                IReadOnlyList<string> says = []; var clock = Stopwatch.StartNew();
+                while (clock.ElapsedMilliseconds < 8000 && !says.Any(l => l.Contains("Photo 1") || l.Contains("Fourteen"))) { await Task.Delay(200); says = await hands.Words(CancellationToken.None); }
                 Check($"{name}: a dialog is read before the long page under it", says.Take(12).Any(l => l.Contains("Fourteen photos")), $"{says.Count} lines, first {string.Join(" | ", says.Take(6))}");
             });
             await Part("icons", async () =>
