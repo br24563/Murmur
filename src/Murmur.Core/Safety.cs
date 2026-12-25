@@ -258,13 +258,13 @@ public static class Safety
 
     private static bool Matters(string line, bool price = true) => (price && Price.IsMatch(line)) || Weighty.IsMatch(line) || (line.Contains('?') && (Risky.IsMatch(line) || Words.Risky(line)));
 
-    /// <summary>What a dialog or form is about, as it says itself. Null when that cannot be read.</summary>
-    private static string? About(Around? around)
+    /// <summary>What a dialog or form is about, as it says itself. Null when that cannot be read, or with <paramref name="weighty"/> when nothing in it matters.</summary>
+    private static string? About(Around? around, bool weighty = false)
     {
         if (around is null) return null;
         var prose = Prose(around);
         var lines = prose.Where(l => Matters(l)).Take(2).ToList();
-        if (lines.Count == 0) lines = prose.Where(l => l.Contains('?')).Concat(prose).Distinct().Take(2).ToList();
+        if (lines.Count == 0) lines = prose.Where(l => l.Contains('?')).Concat(weighty ? [] : prose).Distinct().Take(2).ToList();
         return lines.Count == 0 ? null : " It says: " + string.Join(" ", lines.Select(l => "“" + Cited(l, 90) + "”"));
     }
 
@@ -313,10 +313,10 @@ public static class Safety
         var answer = (name is "" && t.Label.IndexOfAny(['✕', '✖']) >= 0) || name == "x" ? "close" : name;
         if (Words.Answers(answer) || ((Words.MayAnswer(answer) || Words.Cancels(answer) || Words.Counts(answer)) && Decides(answer, around))) return new Verdict.Confirm(Click() + About(around));
         if (Known(t, name, bundle)) return new Verdict.Allow();
-        if (t.Role is "button" or "menuitem") return new Verdict.Confirm(Click($"I don't know what this {(t.Role == "button" ? "button" : "menu item")} does.") + About(around));
+        if (t.Role is "button" or "menuitem") return new Verdict.Confirm(Click($"I don't know what this {(t.Role == "button" ? "button" : "menu item")} does.") + About(around, true));
         // Links, menus and lists mostly carry the names of things. The ones that sound or stand like a button ask.
         if (Words.Orders(name, t.Role == "listitem" ? 2 : 5) || BesideCancel(t, around?.Targets ?? []))
-            return new Verdict.Confirm(Click(t.Role == "link" ? "This link may do more than open a page." : "It may do more than show something.") + About(around));
+            return new Verdict.Confirm(Click(t.Role == "link" ? "This link may do more than open a page." : "It may do more than show something.") + About(around, true));
         return new Verdict.Allow();
     }
 

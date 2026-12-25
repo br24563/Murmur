@@ -98,9 +98,11 @@ public class SafetyTests
 
     [Fact] public async Task AnUnknownNameSaysSo()
     {
-        Assert.Equal("Click “Hire”? I don't know what this button does. It says: “Garden club” “Our next meeting is in the old mill.”", Assert.Single(await Click("Hire")));
+        Assert.Equal("Click “Hire”? I don't know what this button does.", Assert.Single(await Click("Hire")));
         Assert.Contains("I don't know what this menu item does.", Assert.Single(await Click("Eject", "menuitem")));
-        Assert.Contains("Win a car!", Assert.Single(await Click("Enter giveaway", screen: ["Shop", "Win a car!"])));
+        // A title and other small talk do not help to decide. An amount, a warning or a question does.
+        Assert.EndsWith("It says: “Total $45.00”", Assert.Single(await Click("Hire", screen: ["Shop", "Total $45.00"])));
+        Assert.EndsWith("It says: “Ready to join?”", Assert.Single(await Click("Hire", "link", screen: ["Club", "Ready to join?"])));
     }
 
     [Fact] public async Task SayingAnUnknownNameIsNotAYes()

@@ -61,6 +61,7 @@ RULES = [
     ("a link beside a Cancel is looked at again", R, ' || Safety.BesideCancel(target, sight.Targets)', ''),
     ("beside means beside", S, 'Enumerable.Range(i - 2, 5)', 'Enumerable.Range(i - 9, 19)'),
     ("an unknown name says so", S, 'Click($"I don\'t know what this {(t.Role == "button" ? "button" : "menu item")} does.")', 'Click()'),
+    ("an unknown name quotes only what matters", S, 'Concat(weighty ? [] : prose)', 'Concat(prose)'),
     ("a link question says why", S, 'Click(t.Role == "link" ? "This link may do more than open a page." : "It may do more than show something.")', 'Click()'),
     ("the question says what it is about", S, '|| Words.Counts(answer)) && Decides(answer, around))) return new Verdict.Confirm(Click() + About(around))', '|| Words.Counts(answer)) && Decides(answer, around))) return new Verdict.Confirm(Click())'),
     ("a pay question shows the amount", S, 'price is null ? null : $"It says', 'true ? null : $"It says'),
