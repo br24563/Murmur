@@ -1,0 +1,24 @@
+# For one comparison only: the size and fingerprint of the speech model that passed the old pin. Uploads nothing.
+name: Old speech model
+on:
+  pull_request:
+    paths: [.github/workflows/old-model.yml]
+permissions:
+  contents: read
+jobs:
+  files:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/AppData/Local/Murmur/models
+          key: ${{ hashFiles('src/Murmur.Core/SpeechModels.cs') }}
+          fail-on-cache-miss: true
+      - shell: pwsh
+        run: |
+          $files = @(Get-ChildItem "$env:LOCALAPPDATA/Murmur/models" -Recurse -File)
+          if ($files.Count -eq 0) { Write-Host "FAIL  nothing was restored"; exit 1 }
+          foreach ($f in $files) { Write-Host "OLD $($f.Name) $($f.Length) $((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())" }
+          Write-Host "OLD marker: $(Get-Content ($files | Where-Object Name -eq 'installed.txt').FullName)"
