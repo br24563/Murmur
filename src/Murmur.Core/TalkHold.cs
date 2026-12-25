@@ -57,6 +57,9 @@ public sealed class TalkHold
         return up ? Release() : News.None;
     }
 
-    /// <summary>The left Ctrl that Windows makes up before right Alt on layouts with AltGr. Nobody pressed it.</summary>
-    public static bool MadeUpCtrl(uint key, uint scan) => key == 0xA2 && scan == 0x21D;
+    /// <summary>
+    /// On layouts with AltGr, Windows makes up a left Ctrl before right Alt, repeats too. Nobody pressed it, so with right Alt
+    /// as the talk key a left Ctrl never counts as another key.
+    /// </summary>
+    public static bool MadeUpCtrl(uint key, uint talk) => key == 0xA2 && talk == 0xA5;
 }

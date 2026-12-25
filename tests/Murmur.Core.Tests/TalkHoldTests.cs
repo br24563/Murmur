@@ -51,5 +51,5 @@ public class TalkHoldTests
         Assert.True(h.Join()); Assert.False(h.Join()); Assert.Equal(News.Up, h.Release()); Assert.False(h.Alone);
     }
 
-    [Fact] public void OnlyAltGrsOwnCtrlIsMadeUp() { Assert.True(MadeUpCtrl(0xA2, 0x21D)); Assert.False(MadeUpCtrl(0xA2, 0x1D)); Assert.False(MadeUpCtrl(0xA3, 0x21D)); }
+    [Fact] public void OnlyAltGrsOwnCtrlIsMadeUp() { Assert.True(MadeUpCtrl(0xA2, 0xA5)); Assert.False(MadeUpCtrl(0xA2, 0xA3)); Assert.False(MadeUpCtrl(0xA3, 0xA5)); }
 }

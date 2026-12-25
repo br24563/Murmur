@@ -215,7 +215,7 @@ internal sealed class Hooks : IDisposable
             if (key.Swallow) return 1;
             return CallNextHookEx(keyboard, code, wParam, lParam);
         }
-        if (down && !TalkHold.MadeUpCtrl(k.vkCode, k.scanCode))
+        if (down && !TalkHold.MadeUpCtrl(k.vkCode, key.Vk))
         {
             if (hold.Holding)
             {
