@@ -103,5 +103,7 @@ jobs:
           if (-not $done) { Write-Host "It did not finish"; $p.Kill($true); exit 1 }
           if ($p.ExitCode -ne 0) { exit 1 }
       - name: Start with Windows
+        # Its own answer, also when the step before failed.
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: tests/startup.ps1 "$env:RUNNER_TEMP/My apps/Murmur"
