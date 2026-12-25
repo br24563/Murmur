@@ -60,6 +60,7 @@
 </main>
 <script>
   const ask = new URLSearchParams(location.search), show = ask.get('show') || 'form', run = ask.get('run') || '0'
+  document.title = `Murmur test page ${run}`
   const at = id => document.getElementById(id), state = { ready: 1 }
   let order = 0, waiting = 0
   const now = () => { waiting = 0; fetch(`/state?run=${run}&part=${show}&order=${++order}`, { method: 'POST', body: JSON.stringify(state) }) }
