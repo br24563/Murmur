@@ -1,0 +1,31 @@
+name: Whole
+on: { push: { branches: ["work/throwaway-whole-app"] } }
+permissions: { contents: read }
+jobs:
+  whole:
+    strategy:
+      fail-fast: false
+      matrix:
+        src: [before, after, nostir]
+        menu: [closed, opened]
+        machine: [windows-latest, windows-latest 2, windows-latest 3, windows-11-arm]
+    runs-on: ${{ startsWith(matrix.machine, 'windows-latest') && 'windows-latest' || 'windows-11-arm' }}
+    timeout-minutes: 12
+    env: { HUNT_MENU: "${{ matrix.menu }}", QUIET: "--startup" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: tools }
+      - uses: actions/checkout@v4
+        with: { path: app, ref: "${{ matrix.src == 'before' && 'dc36b731f860c786637d069b9f783ce023ef6857' || 'ede60d948f7df1fa8d42d26afa031c64704efffb' }}" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - shell: bash
+        run: |
+          cp tools/hunt/Whole.cs app/src/Murmur.App/; cp tools/hunt/run.ps1 app/
+          cd app; sed -i 's/=> main.Start();/=> { main.Start(); Whole.Start(app.Dispatcher, main); };/' src/Murmur.App/Program.cs; grep -c Whole.Start src/Murmur.App/Program.cs
+          if [ ${{ matrix.src }} = nostir ]; then sed -i 's/ Native.Stir();/ { }/' src/Murmur.App/Controller.cs; grep -c "Stir" src/Murmur.App/Controller.cs && exit 1; fi
+          dotnet publish src/Murmur.App -c Release -r ${{ startsWith(matrix.machine, 'windows-latest') && 'win-x64' || 'win-arm64' }} --self-contained true -o out/Murmur
+      - name: Whole
+        shell: pwsh
+        working-directory: app
+        run: ./run.ps1
