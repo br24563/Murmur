@@ -24,8 +24,8 @@ internal static class Whole
         {
             case "quit":
                 Application.Current.Dispatcher.Invoke(() => Application.Current.Exit += (_, _) => { });
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => Line($"EXIT tray thread ended {!thread.IsAlive}, icon there {((Forms.NotifyIcon)Field(tray, "icon")!).Visible}");
-                Line("QUIT");
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => Line($"EXIT tray thread ended {!thread.IsAlive}, icon there {Field(Field(tray, "icon")!, "_added") ?? "cannot tell"}");
+                Line($"BEFORE icon registered: {Field(Field(tray, "icon")!, "_added") ?? "cannot tell"}"); Line("QUIT");
                 await tray.WithMenu(m => { m.Items.Cast<Forms.ToolStripItem>().Single(i => i.Text == "Quit Murmur").PerformClick(); return true; });
                 return;
             case "crash":
