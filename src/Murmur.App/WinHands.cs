@@ -1,5 +1,6 @@
 // How it waits for windows, clicks and types follows OsmoDive's Engine.cs (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.Diagnostics;
+using FlaUI.Core.AutomationElements;
 
 namespace Murmur.App;
 
@@ -12,8 +13,8 @@ internal sealed class WinHands : IHands, IDisposable
     private readonly Screen screen = Task.Run(() => new Screen()).GetAwaiter().GetResult();
     /// <summary>The last few looks, so a step can only use controls from a look it was given.</summary>
     private readonly Dictionary<int, Shot> shots = [];
-    /// <summary>Windows that were waited for once.</summary>
-    private readonly HashSet<nint> awake = [];
+    /// <summary>Windows that were waited for once, since when they show what they show, and whether that is a web page.</summary>
+    private readonly Dictionary<nint, (long Since, bool Page)> awake = [];
     private int number;
 
     public Apps? Apps { get; set; }
@@ -47,7 +48,7 @@ internal sealed class WinHands : IHands, IDisposable
         var front = await InFront(token);
         var shot = await Off(() => screen.Scan(front), token);
         // A window that is still loading, or a browser that only now builds its list, shows almost nothing.
-        if (!awake.Contains(front.Hwnd) && shot?.HasPage != true)
+        if (!awake.ContainsKey(front.Hwnd) && shot?.HasPage != true)
         {
             var limit = Young(front.AppPid) ? 8000 : 3000;
             var waited = Stopwatch.StartNew();
@@ -58,7 +59,9 @@ internal sealed class WinHands : IHands, IDisposable
             }
         }
         if (awake.Count > 500) awake.Clear();
-        awake.Add(front.Hwnd);
+        // Chrome's own dialogs come in the same window, and hide the page while they are open.
+        var page = shot?.WebReady == true;
+        if (!awake.TryGetValue(front.Hwnd, out var old) || old.Page != page) awake[front.Hwnd] = (Environment.TickCount64, page);
         number++;
         if (shot is null) return new(number, front.Name, front.Exe, []);
         shots[number] = shot; shots.Remove(number - 16);
@@ -97,7 +100,7 @@ internal sealed class WinHands : IHands, IDisposable
     }
 
     public async Task<IReadOnlyList<string>> Words(CancellationToken token) { var f = await InFront(token); return await Off(() => screen.Words(f), token); }
-    public async Task<Target?> Focus(CancellationToken token) { var f = await InFront(token); return (await Off(() => screen.Focus(f), token))?.Target; }
+    public async Task<Target?> Focus(CancellationToken token) => (await At(await InFront(token), 400, token))?.Target;
     public async Task<IReadOnlyList<(Target Field, string Text)>> Fields(CancellationToken token)
     {
         var f = await InFront(token);
@@ -107,6 +110,61 @@ internal sealed class WinHands : IHands, IDisposable
     public bool IsFront(Sight sight) => shots.TryGetValue(sight.Id, out var shot) ? Front.Current() is { } f && f.Hwnd == shot.Front.Hwnd : Front.Current()?.Exe == sight.Exe;
 
     private void Same(Sight sight) { if (!IsFront(sight)) throw new Miss("The app in front changed."); }
+
+    // ---- where the cursor is ---------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Set by a step that can move the cursor, until its effect was seen. A browser tells late where the cursor is, a busy page much later,
+    /// so an answer that did not change says nothing. <paramref name="To"/> is the field that was clicked. Otherwise the cursor must be seen
+    /// somewhere else than <paramref name="From"/>; with neither, only a click into a field ends the doubt.
+    /// </summary>
+    private sealed record Doubt(AutomationElement? From, AutomationElement? To, int Touches);
+    private Doubt? doubt;
+
+    /// <summary>Call right before a step that can move the cursor.</summary>
+    private async Task Moving(Front front, CancellationToken token)
+    {
+        var from = doubt is null ? (await Off(() => screen.Focus(front), token))?.Element : null;
+        doubt = new(from, null, Input.Touches);
+    }
+
+    /// <summary>
+    /// The control that has the keyboard. Null when a step may still be moving the cursor and the window has a password field:
+    /// then nothing is typed until a field is clicked. That click is safe, because Windows and browsers take clicks and letters in order.
+    /// </summary>
+    private async Task<(Target Target, AutomationElement Element)?> At(Front front, int ms, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            var now = await Off(() => screen.Focus(front), token);
+            // The owner's own click or key also ends the doubt.
+            if (doubt is not { } d || d.Touches != Input.Touches) { doubt = null; return now; }
+            if (now is { } n && (d.To is not null ? n.Element.Equals(d.To) : d.From is not null && !n.Element.Equals(d.From))) { doubt = null; return now; }
+            if (clock.ElapsedMilliseconds >= ms)
+            {
+                if (await Off(() => screen.HasPassword(front), token)) return null;
+                doubt = null;
+                return now;
+            }
+            await Task.Delay(20, token);
+        }
+    }
+
+    /// <summary>Right before letters go out. No answer counts as a password field.</summary>
+    private async Task NoPassword(CancellationToken token)
+    {
+        for (var n = 0; ; n++)
+        {
+            var inside = await Off(screen.InPassword, token);
+            if (inside == false) return;
+            if (inside == true) throw new Halt("I never type into password fields.");
+            if (n == 5) throw new Miss(LostText);
+            await Task.Delay(40, token);
+        }
+    }
+
+    private const string LostText = "I can't tell where the cursor is, so I typed no further. Use type with the number of the field.";
 
     // ---- acting ----------------------------------------------------------------------------------------------------
 
@@ -118,8 +176,13 @@ internal sealed class WinHands : IHands, IDisposable
     {
         if (!shots.TryGetValue(sight.Id, out var shot) || index >= shot.Items.Count) return false;
         var item = shot.Items[index];
+        // Chrome ignores a click in the first half second of a dialog, in case it was meant for what is under it.
+        if (awake.TryGetValue(shot.Front.Hwnd, out var seen) && !seen.Page && 600 - (Environment.TickCount64 - seen.Since) is > 0 and var left)
+            await Task.Delay((int)left, token);
         var now = await Off(() => screen.Current(item.Element), token);
         if (now is null || !SameKind(now.Role, item.Target.Role) || now.Label != item.Target.Label) return false;
+        token.ThrowIfCancellationRequested(); Same(sight);
+        await Moving(shot.Front, token);
         token.ThrowIfCancellationRequested(); Same(sight);
         if (item.Target.Role is "button" or "window button" or "checkbox" or "radio" or "link" or "menuitem" or "menu" or "tab" && await Off(() => screen.Press(item), token)) return true;
         var point = new PointD(now.Rect.X + now.Rect.Width / 2, now.Rect.Y + now.Rect.Height / 2);
@@ -127,7 +190,14 @@ internal sealed class WinHands : IHands, IDisposable
         token.ThrowIfCancellationRequested(); Same(sight);
         switch (hit)
         {
-            case Screen.Hit.Clear: Input.Click(point); return true;
+            case Screen.Hit.Clear:
+                Input.Click(point);
+                if (item.Target.IsField || item.Target.Role == "password")
+                {
+                    doubt = new(null, item.Element, Input.Touches);
+                    await At(shot.Front, 600, token);
+                }
+                return true;
             case Screen.Hit.Covered when await Off(() => screen.Press(item), token): return true;
             case Screen.Hit.Covered: throw new Miss($"“{Native.Prefix(item.Target.Label, 40)}” is covered by something.");
             default: throw new Miss("Another app covers that control.");
@@ -137,19 +207,53 @@ internal sealed class WinHands : IHands, IDisposable
     public async Task Type(string text, Sight sight, bool fresh, CancellationToken token)
     {
         var front = await InFront(token);
-        if (await Off(() => screen.Focus(front), token) is not { } focus) throw new Miss("Click into a text field first.");
+        if (await At(front, 400, token) is not { } focus) throw new Miss("Click into a text field first.");
         // A new search replaces the old one. Adding to it finds nothing.
         if (fresh && await Off(() => screen.OldSearch(front), token)) { Same(sight); Input.Keys(["ctrl", "a"], token); await Task.Delay(30, token); }
         else if (!text.Contains('\n') && focus.Target.Role != "password" && await Off(() => screen.SetEmpty(focus.Element, text), token)) return;
-        await Input.Type(text, () => { token.ThrowIfCancellationRequested(); Same(sight); }, async () =>
+        var field = focus.Element;
+        var strict = await Off(() => screen.HasPassword(front), token);
+        var lead = new TypingLead { Strict = strict };
+        async Task<int?> Length() => await Off(() => screen.Length(field), token);
+        void Lost() { if (lead.Lost) throw new Miss(LostText); }
+        await NoPassword(token);
+        // Text that is selected goes when the first letter arrives.
+        lead.Restart(0, await Length() - await Off(() => screen.Selected(field), token), Environment.TickCount64); Lost();
+        await Input.Type(text, async () => { await NoPassword(token); token.ThrowIfCancellationRequested(); Same(sight); }, async (key, sent) =>
         {
             // Enter and Tab can move the cursor, for example into a password field.
             Same(sight);
-            if ((await Off(() => screen.Focus(front), token))?.Target.Role == "password") throw new Halt("I never type into password fields.");
-        }, token);
+            var (web, lines) = await Off(() => screen.Kind(field), token);
+            if (key == '\t' ? web || !lines : !lines)
+            {
+                doubt = new(field, null, Input.Touches);
+                if (await At(front, key == '\t' ? 800 : 250, token) is not { } next) throw new Miss(LostText);
+                await NoPassword(token);
+                // Enter in a one-line field of a page sends it. What comes next may be another page, with a password field.
+                if (web && key != '\t') throw new Miss("Enter ended that field, so the text after it was not typed. Look, then type the rest where it belongs.");
+                field = next.Element;
+            }
+            lead.Restart(sent, await Length(), Environment.TickCount64); Lost();
+        }, async sent =>
+        {
+            while (lead.Behind(sent, await Length(), Environment.TickCount64)) { await Task.Delay(15, token); Same(sight); }
+            Lost();
+        }, strict, token);
     }
 
-    public Task Press(IReadOnlyList<string> keys, CancellationToken token) { Input.Keys(keys, token); return Task.CompletedTask; }
+    public async Task Press(IReadOnlyList<string> keys, CancellationToken token)
+    {
+        if (Cursor.Moves(keys))
+        {
+            var before = Native.GetForegroundWindow();
+            var front = await InFront(token);
+            // Enter in a native text area only makes a new line.
+            if (!(keys is ["return"] && doubt is null && await Off(() => screen.Focus(front) is { } f && screen.Kind(f.Element) is (false, true), token))) await Moving(front, token);
+            token.ThrowIfCancellationRequested();
+            if (Native.GetForegroundWindow() != before) throw new Miss("The app in front changed.");
+        }
+        Input.Keys(keys, token);
+    }
 
     public async Task<bool> Scroll(int lines, Sight sight, CancellationToken token)
     {
@@ -159,8 +263,18 @@ internal sealed class WinHands : IHands, IDisposable
         Same(sight);
         await Input.Scroll(lines, shots.TryGetValue(sight.Id, out var shot) ? shot.Window : new RectD(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), token);
         if (before is null) return true;
-        await Task.Delay(180, token);
-        return await Off(() => screen.Layout(front), token) != before;
+        // Pages glide, and some start late. Wait until it moved and stands still, so that the next scroll is not measured in the middle of this one.
+        var clock = Stopwatch.StartNew();
+        var last = before;
+        while (clock.ElapsedMilliseconds < (last == before ? 700 : 1500))
+        {
+            await Task.Delay(80, token);
+            var now = await Off(() => screen.Layout(front), token);
+            if (now is null) continue;
+            if (now == last && now != before) return true;
+            last = now;
+        }
+        return last != before;
     }
 
     public FoundApp? Find(string name) =>
@@ -171,6 +285,7 @@ internal sealed class WinHands : IHands, IDisposable
     /// <summary>Opens the address in the default browser and waits until the window or its title has changed and held still, at most three seconds.</summary>
     public async Task OpenPage(Uri page, CancellationToken token)
     {
+        if (Front.Current() is { } old) await Moving(old, token);
         var (was, title) = (Native.GetForegroundWindow(), Native.Title(Native.GetForegroundWindow()));
         Apps.Shell(page.AbsoluteUri);
         var clock = Stopwatch.StartNew();
