@@ -185,7 +185,7 @@ internal static class DeviceCheck
         Whole("a very long one can be scrolled", "Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", 120)) + "the end", normal, 96);
 
         }
-        if (!Hunt.Mode.Contains("xaway")) bar.Away(false); bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
+        if (!Hunt.Mode.Contains("xaway")) bar.Away(false); if (!Hunt.Mode.Contains("xshow")) bar.Show(new("Working", Running: true)); else bar.Show(new("x"), (WorkArea(0), 96)); if (Hunt.Mode.Contains("xshow")) bar.Hide(); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);
@@ -195,6 +195,7 @@ internal static class DeviceCheck
         else
         {
             other.Fields = 0x80000 | 0x100000;
+            if (Hunt.Mode.Contains("full")) Hunt.Listeners("at change");
             Hunt.Line("before change"); var changed = ChangeDisplaySettingsW(ref other, 0); Hunt.Line("after change"); await Task.Delay(1500);
             Hunt.Line("waited"); var work = WorkArea(0); Hunt.Line("work area"); var at = Rect(new System.Windows.Interop.WindowInteropHelper(bar).Handle); Hunt.Line("rect");
             check("the bar follows when the screen changes", changed == 0 && at.Bottom == work.Bottom && at.Right - at.Left == work.Right - work.Left, $"changed to {other.Width}x{other.Height} ({changed}), work area ends at {work.Bottom}, bar at {at.Bottom}");
@@ -224,7 +225,7 @@ internal static class DeviceCheck
         if (Hunt.Mode.Contains("+whole"))
             foreach (var count in new[] { 1, 16, 120 }) { bar.Away(false); bar.Show(new("Type this here? " + string.Concat(Enumerable.Repeat("echo one harmless looking part of a command && ", count)), Asking: true), (WorkArea(0), 96)); _ = bar.Parts; }
         if (Hunt.Mode.Contains("+whole")) bar.Away(false);
-        if (shown) bar.Show(new("Working", Running: true)); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
+        if (shown) if (!Hunt.Mode.Contains("xshow")) bar.Show(new("Working", Running: true)); else bar.Show(new("x"), (WorkArea(0), 96)); if (Hunt.Mode.Contains("xshow")) bar.Hide(); await Task.Delay(300); Hunt.Bar = new System.Windows.Interop.WindowInteropHelper(bar).Handle;
         var mode = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>() }; var modes = new List<DEVMODE>();
         for (var n = 0; EnumDisplaySettingsW(null, n, ref mode); n++) modes.Add(mode);
         var now = new DEVMODE { Size = mode.Size }; EnumDisplaySettingsW(null, -1, ref now);

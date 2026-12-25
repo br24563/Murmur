@@ -34,7 +34,7 @@ internal static class Hunt
             {
                 if (Has("beat")) ui.BeginInvoke(DispatcherPriority.Send, () => { });
                 Thread.Sleep(500);
-                if (said || !changing || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < 6000) continue;
+                if (said || !changing || Clock.ElapsedMilliseconds - Interlocked.Read(ref last) < 4000) continue;
                 said = true;
                 object? F(string n) => typeof(Dispatcher).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(ui);
                 Line($"posted type {F("_postedProcessingType")}, disabled {F("_disableProcessingCount")}, waiting work {F("_hooks") is not null}, frames {F("_frameDepth")}, hung {IsHungAppWindow(Bar)}");
@@ -46,12 +46,35 @@ internal static class Hunt
         }) { IsBackground = true }.Start();
     }
 
+    /// <summary>Who listens to Windows' events through .NET, and on which thread each is told.</summary>
+    public static void Listeners(string when)
+    {
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public;
+        var type = typeof(Microsoft.Win32.SystemEvents); var names = type.GetFields(any).Where(f => f.Name.StartsWith("s_on")).ToDictionary(f => f.GetValue(null)!, f => f.Name);
+        if (type.GetField("s_handlers", any)?.GetValue(null) is not System.Collections.IDictionary all) { Line($"listeners {when}: none"); return; }
+        foreach (System.Collections.DictionaryEntry e in all)
+            foreach (var i in (System.Collections.IEnumerable)e.Value!)
+            {
+                var d = (Delegate)i.GetType().GetField("_delegate", any)!.GetValue(i)!;
+                Line($"listeners {when}: {names.GetValueOrDefault(e.Key)} {d.Method.DeclaringType?.Name}.{d.Method.Name} on {i.GetType().GetField("_syncContext", any)?.GetValue(i)?.GetType().Name}");
+            }
+    }
+
+    private static Tray? tray;
     public static async Task<int> Run(string folder)
     {
         Watch(Dispatcher.CurrentDispatcher);
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += (ref System.Windows.Interop.MSG m, ref bool _) => Saw("p", m.message);
         Line($"start {Mode}, {Cycles} cycles");
         if (Has("screen")) Line($"screens {System.Windows.Forms.Screen.AllScreens.Length}");
+        if (Has("tray"))
+        {
+            tray = new Tray(new Controller(Dispatcher.CurrentDispatcher)); await Task.Delay(300); Listeners("tray made");
+            var icon = (System.Windows.Forms.NotifyIcon)typeof(Tray).GetField("icon", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(tray)!;
+            if (Has("opened")) { icon.ContextMenuStrip!.Show(300, 300); await Task.Delay(500); icon.ContextMenuStrip.Close(); await Task.Delay(300); Listeners("menu opened"); }
+        }
+        if (Has("event-ui")) Microsoft.Win32.SystemEvents.DisplaySettingsChanging += (_, _) => { };
+        if (Has("event-none")) await Task.Run(() => Microsoft.Win32.SystemEvents.DisplaySettingsChanging += (_, _) => { });
         await DeviceCheck.Some(Mode);
         var bad = Has("full") ? await DeviceCheck.Run(folder) : await DeviceCheck.Changes(Cycles, !Has("nobar"));
         changing = false; Line("DONE");
