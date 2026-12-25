@@ -26,6 +26,9 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
     private readonly List<string> talk = [];
     private IBrain fast = fast, strong = strong;
     private int number;
+    /// <summary>What was typed lately and into which app, so a command cannot be typed in harmless pieces.</summary>
+    private (string Exe, string Text) typed = ("", "");
+    private double? lastYes;
 
     /// <summary>Changes the AI for the next request.</summary>
     public void Use(IBrain newFast, IBrain newStrong) { fast.Stop(); strong.Stop(); (fast, strong) = (newFast, newStrong); }
@@ -88,9 +91,12 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                     break;
             }
         }
-        catch (Miss miss) { job.History.Add("failed, try another way: " + miss.Message); }
+        catch (Miss miss) { job.History.Add(Failed(miss)); }
         await Plan(job);
     }
+
+    /// <summary>The reason can hold names from the screen, so it is quoted like them.</summary>
+    private static string Failed(Miss miss) => "failed, try another way: " + Prompt.Quote(miss.Message, 160);
 
     private async Task Plan(Job job)
     {
@@ -176,7 +182,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                                 if (await Perform(job, step, step is Step.Open or Step.Web ? null : place) is { } did) history.Add(did); else again = true;
                                 if (round > 3) Show($"Step {history.Count}: {Text.Prefix(job.Request, 60)}");
                             }
-                            catch (Miss miss) { lastMiss = miss.Message; history.Add("failed, try another way: " + miss.Message); again = true; }
+                            catch (Miss miss) { lastMiss = miss.Message; history.Add(Failed(miss)); again = true; }
                             break;
                     }
                 }
@@ -271,7 +277,7 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                 if (t.N is { } n)
                 {
                     var field = At(n, sight);
-                    if (field.Role == "password") throw new Halt("I never type into password fields.");
+                    if (Safety.Secret(field)) throw new Halt(Safety.NoPassword);
                     if (await hands.Focus(token) != field)
                     {
                         if (!await Click(n - 1, sight, token)) return null;
@@ -285,22 +291,31 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
                     job.Retyped = true;
                     return $"skipped typing {Prompt.Quote(t.Text, 40)}: it is already searched. The results may still be loading, so click the result by its name";
                 }
-                if (await Gate(Safety.Check(step, null, focus, sight.Exe), token)) await Unchanged(focus, sight, token);
+                await Checked(Safety.Check(step, null, focus, sight.Exe, new([], [], Before(sight))), null, focus, sight, token);
                 Front(sight, token);
+                Typed(sight, t.Text);
                 await hands.Type(t.Text, sight, job.History.LastOrDefault()?.StartsWith("typed", StringComparison.Ordinal) != true, token);
                 return $"typed {Text.Count(t.Text)} characters";
             }
             case Step.Key k:
             {
                 var focus = await hands.Focus(token);
+                var combo = string.Join("+", k.Keys);
+                // One key at a time spells a command too.
+                var letter = k.Keys.Count == 1 && focus?.IsField == true ? k.Keys[0] switch { "space" => " ", "delete" => "\b", { Length: 1 } c => c, _ => null } : null;
+                if (letter is not null and not "\b" && Safety.Check(new Step.Type(null, letter), null, focus, sight.Exe, new([], [], Before(sight))) is Verdict.Deny no) throw new Halt(no.Text);
+                var filled = combo != "ctrl+r" || Safety.Filled(await hands.Fields(token));
+                var verdict = Safety.Check(step, null, focus, sight.Exe, new([], [], "", filled));
+                string? detail = null;
                 // Return in a message field can send it, so the question shows what goes where.
-                var sending = k.Keys[^1] == "return" && focus is not null && Safety.Body(focus);
-                var detail = sending ? Safety.SendDetail(await hands.Fields(token)) : null;
-                if (await Gate(With(Safety.Check(step, null, focus, sight.Exe), detail), token))
+                if (verdict is Verdict.Confirm && k.Keys[^1] == "return")
                 {
-                    await Unchanged(focus, sight, token);
-                    if (sending && Safety.SendDetail(await hands.Fields(token)) != detail) throw new Miss("The message changed while I was asking.");
+                    var fields = await hands.Fields(token);
+                    if (Safety.RunsDanger(fields, focus, sight.Exe)) throw new Halt("That line is a dangerous shell command.");
+                    detail = Safety.SendDetail(fields, focus, Safety.RunsCode(sight.Exe) ? 300 : 60);
                 }
+                await Checked(verdict, detail, focus, sight, token);
+                if (letter is not null) Typed(sight, letter);
                 Front(sight, token);
                 await hands.Press(k.Keys, token);
                 return "pressed " + string.Join("+", k.Keys);
@@ -317,14 +332,41 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
     private async Task<bool> Click(int i, Sight sight, CancellationToken token)
     {
         var target = sight.Targets[i];
-        var sends = Safety.Sends(target.Label);
-        var detail = sends ? Safety.SendDetail(await hands.Fields(token)) : null;
-        if (await Gate(With(Safety.Check(new Step.Click(i + 1), target, null, sight.Exe), detail), token)
-            && sends && Safety.SendDetail(await hands.Fields(token)) != detail) throw new Miss("The message changed while I was asking.");
+        if (Safety.Check(new Step.Click(i + 1), target, null, sight.Exe) is not Verdict.Allow)
+        {
+            // Now it is worth a closer look: what the window says decides if it asks, and what the question tells.
+            var (was, words) = (await hands.Look(token), await hands.Words(token));
+            var fields = await hands.Fields(token);
+            if (Place(target, was) is not { } at) return false;
+            var verdict = Safety.Check(new Step.Click(i + 1), target, null, sight.Exe, new(was.Targets, words));
+            if (await Gate(With(verdict, Safety.Sends(target.Label) ? Safety.SendDetail(fields) : null), token))
+            {
+                Front(sight, token);
+                await Unchanged(fields, words, token, async () =>
+                {
+                    var now = await hands.Look(token);
+                    // The same place between the same neighbours. Else it can be the Delete of another row.
+                    return Place(was.Targets[at], now) is { } still && Safety.Same(was.Targets[at], now.Targets[still]) && Near(was, at).SequenceEqual(Near(now, still));
+                });
+            }
+        }
         Front(sight, token);
         // The hands read the control again and click only if it still has this name.
         return await hands.Click(i, sight, token);
     }
+
+    /// <summary>Where this control is in a new look: the one in the same place, else the only one of that name.</summary>
+    private static int? Place(Target target, Sight sight)
+    {
+        var all = Enumerable.Range(0, sight.Targets.Count).Where(i => sight.Targets[i].Role == target.Role && sight.Targets[i].Label == target.Label).ToList();
+        var same = all.Where(i => Safety.Same(sight.Targets[i], target)).ToList();
+        return same.Count > 0 ? same[0] : all.Count == 1 ? all[0] : null;
+    }
+
+    private static IEnumerable<string> Near(Sight sight, int i) => sight.Targets.Skip(Math.Max(0, i - 2)).Take(i - Math.Max(0, i - 2) + 3).Select(t => t.Role + " " + t.Label);
+
+    private string Before(Sight sight) => typed.Exe == sight.Exe ? typed.Text : "";
+    private void Typed(Sight sight, string text) => typed = (sight.Exe, Safety.Joined(Before(sight), text));
 
     private static Verdict With(Verdict verdict, string? detail) => detail is not null && verdict is Verdict.Confirm c ? new Verdict.Confirm(c.Text + " " + detail) : verdict;
 
@@ -335,8 +377,11 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         {
             case Verdict.Allow: token.ThrowIfCancellationRequested(); return false;
             case Verdict.Confirm c:
+                // The second half of a double click on Yes must not answer the next question.
+                if (lastYes is { } last && clock() - last < 0.8) await hands.Pause(800, token);
                 var yes = await Ask(c.Text, token);
                 token.ThrowIfCancellationRequested();
+                lastYes = clock();
                 return yes ? true : throw new Halt("Okay, I left that.");
             case Verdict.Deny d: throw new Halt(d.Text);
             default: throw new Halt("I could not check that step, so I stopped.");
@@ -349,11 +394,34 @@ public sealed class Runner(IHands hands, IBrain fast, IBrain strong, Func<double
         if (!hands.IsFront(sight)) throw new Miss("The app in front changed.");
     }
 
-    /// <summary>After a question: the keyboard must still be where it was.</summary>
-    private async Task Unchanged(Target? focus, Sight sight, CancellationToken token)
+    /// <summary>
+    /// Asks if it must. Then the keyboard must still be where it was: always, because focus can jump into a password field at any time.
+    /// After a question the window must also still say and hold the same.
+    /// </summary>
+    private async Task Checked(Verdict verdict, string? detail, Target? focus, Sight sight, CancellationToken token)
     {
+        var asks = verdict is Verdict.Confirm;
+        IReadOnlyList<(Target, string)> fields = asks ? await hands.Fields(token) : [];
+        IReadOnlyList<string> words = asks ? await hands.Words(token) : [];
+        await Gate(With(verdict, detail), token);
         Front(sight, token);
+        if (asks) await Unchanged(fields, words, token);
         var now = await hands.Focus(token);
-        if (now?.Role != focus?.Role || now?.Label != focus?.Label) throw new Miss("The text field changed while I was asking.");
+        if (asks ? !Safety.Same(now, focus) : now?.Role != focus?.Role || now?.Label != focus?.Label) throw new Miss("The text field changed before I could use it.");
+    }
+
+    /// <summary>What a Yes was given for must still be true. A big window is not always read to its end, so a difference is looked at twice.</summary>
+    private async Task Unchanged(IReadOnlyList<(Target Field, string Text)> fields, IReadOnlyList<string> words, CancellationToken token, Func<Task<bool>>? still = null)
+    {
+        async Task<string?> Difference()
+        {
+            var now = await hands.Fields(token);
+            if (!fields.Select(f => (f.Field.Role, f.Field.Label, f.Text)).SequenceEqual(now.Select(f => (f.Field.Role, f.Field.Label, f.Text)))) return "The message changed while I was asking.";
+            if (!Safety.Stakes(words).SequenceEqual(Safety.Stakes(await hands.Words(token)))) return "The window changed while I was asking.";
+            return still is null || await still() ? null : "The screen changed while I was asking.";
+        }
+        if (await Difference() is null) return;
+        await hands.Pause(150, token);
+        if (await Difference() is { } what) throw new Miss(what);
     }
 }

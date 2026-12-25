@@ -9,19 +9,27 @@ internal sealed class PretendPC : IHands
     public List<Target> Targets = [];
     public Target? Focused;
     public List<(Target, string)> Held = [];
-    public List<string> Screen = [], Log = [];
+    /// <summary>As on Windows, the first line is the window's title.</summary>
+    public List<string> Screen = ["Inbox", "Welcome back"], Log = [];
+    /// <summary>Two windows of one program differ only in this.</summary>
+    public int Window = 1;
+    public readonly List<int> Pauses = [];
+    /// <summary>Runs each time the keyboard's place is read, with how often that was.</summary>
+    public Action<int> OnFocus = _ => { };
+    private readonly Dictionary<int, int> windows = [];
+    private int focused;
     public Dictionary<string, FoundApp> Apps = [];
     public bool PageMoves = true;
     /// <summary>Runs after a step, to change the screen.</summary>
     public Action<string> After = _ => { };
     private int number;
 
-    public Task<Sight> Look(CancellationToken t) { t.ThrowIfCancellationRequested(); return Task.FromResult(new Sight(++number, App, Exe, Targets.ToList())); }
+    public Task<Sight> Look(CancellationToken t) { t.ThrowIfCancellationRequested(); windows[++number] = Window; return Task.FromResult(new Sight(number, App, Exe, Targets.ToList())); }
     public Task<Sight> Settle(CancellationToken t) => Look(t);
-    public Task<IReadOnlyList<string>> Words(CancellationToken t) => Task.FromResult<IReadOnlyList<string>>(Screen);
-    public Task<Target?> Focus(CancellationToken t) => Task.FromResult(Focused);
+    public Task<IReadOnlyList<string>> Words(CancellationToken t) => Task.FromResult<IReadOnlyList<string>>(Screen.ToList());
+    public Task<Target?> Focus(CancellationToken t) { OnFocus(++focused); return Task.FromResult(Focused); }
     public Task<IReadOnlyList<(Target Field, string Text)>> Fields(CancellationToken t) => Task.FromResult<IReadOnlyList<(Target, string)>>(Held.ToList());
-    public bool IsFront(Sight s) => s.Exe == Exe;
+    public bool IsFront(Sight s) => s.Exe == Exe && windows[s.Id] == Window;
     public Task<bool> Click(int i, Sight s, CancellationToken t)
     {
         if (!Targets.Contains(s.Targets[i])) return Task.FromResult(false);
@@ -35,7 +43,7 @@ internal sealed class PretendPC : IHands
     public FoundApp? Find(string name) => Apps.GetValueOrDefault(name.ToLowerInvariant());
     public Task Open(FoundApp a, CancellationToken t) { App = a.Name; Exe = a.Exe ?? "explorer.exe"; return Did("open " + a.Name); }
     public Task OpenPage(Uri page, CancellationToken t) => Did("page " + page.AbsoluteUri);
-    public Task Pause(int ms, CancellationToken t) { t.ThrowIfCancellationRequested(); return Task.CompletedTask; }
+    public Task Pause(int ms, CancellationToken t) { t.ThrowIfCancellationRequested(); Pauses.Add(ms); return Task.CompletedTask; }
     private Task Did(string s) { Log.Add(s); After(s); return Task.CompletedTask; }
 
     public void Install(string name, string exe) => Apps[name.ToLowerInvariant()] = new(name, exe, true);
