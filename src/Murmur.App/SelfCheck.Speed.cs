@@ -1,0 +1,186 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.CompilerServices;
+
+namespace Murmur.App;
+
+/// <summary>
+/// The part of --check that keeps the time from letting go of the talk key to the first action, stage by stage. The numbers are printed, not judged:
+/// they belong to the PC it runs on. The time the AI takes is pretended here (tools/quality measures it) and the microphone's comes from its constants.
+/// </summary>
+internal static partial class SelfCheck
+{
+    /// <summary>What tools/quality found for the first step of an ordinary request, so that what happens during it happens here too.</summary>
+    private const int PretendThinkMs = 700;
+    private const int SpeedRuns = 12;
+
+    private static double Ms(long from, long to) => (to - from) * 1000.0 / Stopwatch.Frequency;
+
+    /// <summary>The real hands with a clock on every call.</summary>
+    private sealed class Timed(IHands real) : IHands
+    {
+        public readonly List<(string What, long From, long To)> Calls = [];
+        private async Task<T> Keep<T>(string what, Task<T> work, long from) { try { return await work; } finally { Calls.Add((what, from, Stopwatch.GetTimestamp())); } }
+        private async Task Keep(string what, Task work, long from) { try { await work; } finally { Calls.Add((what, from, Stopwatch.GetTimestamp())); } }
+        private static long Now => Stopwatch.GetTimestamp();
+        public Task<Sight> Look(CancellationToken t) { var n = Now; return Keep("Look", real.Look(t), n); }
+        public Task<Sight> Settle(CancellationToken t) { var n = Now; return Keep("Settle", real.Settle(t), n); }
+        public Task<IReadOnlyList<string>> Words(CancellationToken t) { var n = Now; return Keep("Words", real.Words(t), n); }
+        public Task<Target?> Focus(CancellationToken t) { var n = Now; return Keep("Focus", real.Focus(t), n); }
+        public Task<IReadOnlyList<(Target Field, string Text)>> Fields(CancellationToken t) { var n = Now; return Keep("Fields", real.Fields(t), n); }
+        public bool IsFront(Sight s) => real.IsFront(s);
+        public Task<bool> Click(int i, Sight s, CancellationToken t) { var n = Now; return Keep("Click", real.Click(i, s, t), n); }
+        public Task Type(string text, Sight s, bool fresh, CancellationToken t) { var n = Now; return Keep("Type", real.Type(text, s, fresh, t), n); }
+        public Task Press(IReadOnlyList<string> keys, CancellationToken t) { var n = Now; return Keep("Press", real.Press(keys, t), n); }
+        public Task<bool> Scroll(int lines, Sight s, CancellationToken t) { var n = Now; return Keep("Scroll", real.Scroll(lines, s, t), n); }
+        public FoundApp? Find(string name) => real.Find(name);
+        public Task Open(FoundApp app, CancellationToken t) { var n = Now; return Keep("Open", real.Open(app, t), n); }
+        public Task OpenPage(Uri page, CancellationToken t) { var n = Now; return Keep("OpenPage", real.OpenPage(page, t), n); }
+        public Task Pause(int ms, CancellationToken t) { var n = Now; return Keep("Pause", real.Pause(ms, t), n); }
+    }
+
+    /// <summary>A prepared AI with a clock: when it was asked and when its first step came.</summary>
+    private sealed class Clocked(Script script) : IBrain
+    {
+        public long Asked, First;
+        public async IAsyncEnumerable<string> Lines(string turn, [EnumeratorCancellation] CancellationToken token = default)
+        {
+            if (Asked == 0) Asked = Stopwatch.GetTimestamp();
+            await foreach (var l in script.Lines(turn, token)) { if (First == 0) First = Stopwatch.GetTimestamp(); yield return l; }
+        }
+        public void Warm() { }
+        public void Stop() { }
+    }
+
+    private static string Spread(IEnumerable<double> all)
+    {
+        var l = all.Order().ToList();
+        return l.Count == 0 ? "none" : $"{l[l.Count / 2],5:0} ({l[0]:0} to {l[^1]:0})";
+    }
+
+    /// <summary>Runs one request several times and prints the middle time of each stage with the shortest and the longest.</summary>
+    private static async Task Time(string name, string words, Func<int, string[]>? answer, Func<Task>? between = null)
+    {
+        var rows = new List<(double Router, double Look, double Think, double Checks, double Act, double All)>();
+        var calls = new List<string>(); var bad = new List<string>();
+        for (var n = 0; n < SpeedRuns + 1; n++)
+        {
+            var timed = new Timed(hands); var run = n;
+            var ai = new Clocked(new Script(_ => answer?.Invoke(run) ?? ["done"]) { ThinkMs = PretendThinkMs });
+            Input.FirstSent = 0;
+            var began = Stopwatch.GetTimestamp();
+            var ending = await new Runner(timed, ai, ai).Run(words);
+            var match = Stopwatch.GetTimestamp(); _ = new Router().Match(words, 0); var router = Ms(match, Stopwatch.GetTimestamp());
+            var act = timed.Calls.FirstOrDefault(c => c.What is "Click" or "Type" or "Press" or "Scroll" or "Open");
+            if (ending.How != Ending.Kind.Done || act.What is null || (answer is null) != (ai.Asked == 0)) { bad.Add(ending.ToString()); continue; }
+            // Pressing through Windows' accessibility interface sends no input. Then the action counts as done at its end.
+            var sent = Input.FirstSent; if (sent == 0 || sent > act.To) sent = act.To;
+            var look = timed.Calls.Where(c => c.What == "Look" && c.From < act.From).ToList();
+            var looked = look.Sum(c => Ms(c.From, c.To));
+            // The first run warms everything up.
+            if (n > 0) rows.Add((router, looked, ai.Asked == 0 ? 0 : Ms(ai.Asked, ai.First), ai.Asked == 0 ? Ms(look[^1].To, act.From) : Ms(ai.First, act.From), Ms(act.From, sent), Ms(began, sent) - (ai.Asked == 0 ? 0 : Ms(ai.Asked, ai.First))));
+            calls.Add(string.Join(" ", timed.Calls.Select(c => $"{c.What} {Ms(c.From, c.To):0}")));
+            if (between is not null) await between(); else await Task.Delay(100);
+        }
+        Check($"speed: {name}", bad.Count == 0 && rows.Count > 0, bad.Count == 0 ? $"{rows.Count} runs, middle (shortest to longest) in ms, on {Environment.ProcessorCount} processors" : string.Join(" | ", bad));
+        Note($"      local match {Spread(rows.Select(r => r.Router))} | first look {Spread(rows.Select(r => r.Look))} | checks before the step {Spread(rows.Select(r => r.Checks))} | the step until its first effect {Spread(rows.Select(r => r.Act))} | all but the AI {Spread(rows.Select(r => r.All))}");
+        foreach (var c in calls.TakeLast(3)) Note("      calls: " + c);
+    }
+
+    private static float[] Audio(string wav)
+    {
+        var bytes = File.ReadAllBytes(wav);
+        return Enumerable.Range(0, (bytes.Length - 44) / 2).Select(i => BitConverter.ToInt16(bytes, 44 + i * 2) / 32768f).ToArray();
+    }
+
+    private static async Task Speed()
+    {
+        await FirstLook();
+        Note($"      recording tail, from its constants: {Mic.ShortestTailMs} to {Mic.TailMs} ms, then the last buffer. There is no microphone here");
+        if (Environment.GetEnvironmentVariable("MURMUR_CHECK_SPEECH") is { Length: > 0 } wav && SpeechSetup.Ready)
+        {
+            foreach (var threads in new[] { 1, 2, 3, 4 })
+            {
+                using var speech = new Speech { Threads = threads };
+                var folder = Path.GetDirectoryName(wav)!;
+                foreach (var file in Directory.GetFiles(folder, "said*.wav").Order())
+                {
+                    var audio = Audio(file); var times = new List<double>(); var words = "";
+                    for (var n = 0; n < 7; n++) { var c = Stopwatch.GetTimestamp(); words = await speech.Transcribe(audio, CancellationToken.None); if (n > 0) times.Add(Ms(c, Stopwatch.GetTimestamp())); }
+                    Note($"      reading {audio.Length / 16000.0:0.0} s of speech with {threads} threads: {Spread(times)} ms, \"{words}\"");
+                }
+            }
+        }
+        else Skip("speed: speech", "no speech file or no model");
+
+        var text = Path.Combine(Path.GetTempPath(), "murmur-speed.txt");
+        File.WriteAllLines(text, Enumerable.Range(1, 5000).Select(n => $"Line {n} of a long text."));
+        try
+        {
+            using (Process.Start("notepad.exe", text)) await Until(() => Front.Current()?.Title.Contains("murmur-speed") == true, 8000);
+            await Time("a simple command without AI (scroll down, Notepad)", "scroll down", null);
+            await Time("a request that types (Notepad)", "write hello", _ => ["type \"hello \"", "done"]);
+        }
+        finally { foreach (var p in Process.GetProcessesByName("notepad")) using (p) p.Kill(); File.Delete(text); }
+
+        if (BrowserPath("msedge.exe") is not { } edge || Environment.GetEnvironmentVariable("MURMUR_CHECK_PAGE") is not { Length: > 0 } page) { Skip("speed: Edge", "no Edge or no page"); return; }
+        using var server = new PageServer(page);
+        var profile = Path.Combine(Path.GetTempPath(), "murmur-speed-" + Guid.NewGuid().ToString("N"));
+        Process? first = null;
+        try
+        {
+            Screen.EnableAppAccessibility();
+            first = Process.Start(new ProcessStartInfo(edge, $"--user-data-dir=\"{profile}\" --no-first-run --no-default-browser-check --start-maximized http://localhost:{server.Port}/?show=form&run=1") { UseShellExecute = false });
+            await Until(() => server.Value("1form", "ready") == "1" && Front.Current()?.Exe.Equals("msedge.exe", StringComparison.OrdinalIgnoreCase) == true, 20000);
+            await hands.Look(CancellationToken.None); await Task.Delay(1500);
+            await Time("a simple command without AI (scroll down, Edge)", "scroll down", null);
+            await Time("a request with one click (Edge)", "tick the gift wrap box", _ => ["click {checkbox Gift wrap}", "done"]);
+            await Time("a request that types (Edge)", "put Oslo in the city", n => [$"type {{field {(n % 2 == 0 ? "City" : "Your name")}}} \"Oslo \"", "done"]);
+        }
+        finally
+        {
+            try { if (first is { HasExited: false }) { first.Kill(true); first.WaitForExit(5000); } } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { Note("closing Edge: " + e.Message); }
+            try { Directory.Delete(profile, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>File Explorer shows its window before its files. The first look at a folder must have them, or a request starts with an empty list.</summary>
+    private static async Task FirstLook()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "Murmur first look");
+        if (Directory.Exists(home)) { Skip("File Explorer: the first look", $"{home} is there already"); return; }
+        var (small, big, empty) = (Path.Combine(home, "small"), Path.Combine(home, "big"), Path.Combine(home, "empty"));
+        foreach (var f in new[] { small, big, empty }) Directory.CreateDirectory(f);
+        foreach (var n in new[] { "apple", "banana", "cherry" }) File.WriteAllText(Path.Combine(small, n + ".txt"), n);
+        for (var n = 0; n < 800; n++) File.WriteAllText(Path.Combine(big, $"file {n:000}.txt"), "");
+        try
+        {
+            var seen = new List<string>(); var without = 0; var emptyMs = new List<double>();
+            for (var n = 0; n < 12; n++)
+            {
+                var folder = n % 4 == 3 ? empty : n % 2 == 0 ? small : big;
+                await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", folder, null)), CancellationToken.None);
+                var c = Stopwatch.GetTimestamp();
+                var sight = await hands.Look(CancellationToken.None);
+                var ms = Ms(c, Stopwatch.GetTimestamp());
+                var files = sight.Targets.Count(t => t.Role is "listitem" or "row" && (t.Label.StartsWith("file ") || t.Label.StartsWith("apple") || t.Label.StartsWith("banana") || t.Label.StartsWith("cherry")));
+                if (folder == empty) emptyMs.Add(ms); else if (files == 0) without++;
+                seen.Add($"{Path.GetFileName(folder)} {files} files of {sight.Targets.Count} in {ms:0} ms");
+                if (n < 4) Note("      explorer: " + await Task.Run(() => Lists(Front.Current())));
+                await Task.Delay(700); CloseFolders(folder); await Task.Delay(300);
+            }
+            Check("File Explorer: the first look has the files", without == 0 && seen.Count == 12, $"{without} of 9 without; {string.Join(", ", seen)}");
+        }
+        finally { try { Directory.Delete(home, true); } catch (IOException e) { Note("the first look folder stayed: " + e.Message); } }
+    }
+
+    /// <summary>What File Explorer's lists are called and hold, to know what to wait for.</summary>
+    private static string Lists(Front? front)
+    {
+        if (front is null) return "nothing in front";
+        using var automation = new FlaUI.UIA3.UIA3Automation();
+        var root = automation.FromHandle(front.Hwnd);
+        var found = root.FindAllDescendants(c => c.ByControlType(FlaUI.Core.Definitions.ControlType.List).Or(c.ByControlType(FlaUI.Core.Definitions.ControlType.DataGrid)).Or(c.ByControlType(FlaUI.Core.Definitions.ControlType.Text)));
+        return $"{Native.ClassName(front.Hwnd)}: " + string.Join("; ", found.Take(30).Select(l => { try { return $"{l.ControlType} \"{Native.Prefix(l.Name, 40)}\" class {l.ClassName} id {l.Properties.AutomationId.ValueOrDefault} children {l.FindAllChildren().Length}"; } catch (Exception e) { return e.GetType().Name; } }));
+    }
+}

@@ -12,6 +12,8 @@ internal sealed class Speech : IDisposable
     private OfflineRecognizer? recognizer;
     private volatile bool disposed;
 
+    /// <summary>How many processors read the words.</summary>
+    internal int Threads { get; init; } = AudioMath.Threads(Environment.ProcessorCount);
     public bool Recording => mic.Taking;
     public string? DeviceId { get => mic.DeviceId; set => mic.DeviceId = value; }
     /// <summary>Recording cannot go on, and why. On a worker thread.</summary>
@@ -69,7 +71,7 @@ internal sealed class Speech : IDisposable
         config.ModelConfig.Transducer.Joiner = P("joiner.int8.onnx");
         config.ModelConfig.Tokens = P("tokens.txt");
         config.ModelConfig.ModelType = "nemo_transducer";
-        config.ModelConfig.NumThreads = AudioMath.Threads(Environment.ProcessorCount);
+        config.ModelConfig.NumThreads = Threads;
         config.ModelConfig.Provider = "cpu";
         config.DecodingMethod = "greedy_search";
         try
