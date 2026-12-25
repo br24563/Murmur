@@ -24,7 +24,7 @@ You can always right-click the icon and choose **Type a request**.
 - “Could not download the speech model. Check the internet connection and try again; it goes on where it stopped.”
 - “This network sent a web page instead of the speech model. If it wants you to sign in to use the internet, do that in a browser and try again.”
 - “Not enough free disk space for the speech model. It needs about ... MB on ... Make room and try again.”
-- “The speech download was replaced at its source since this Murmur was made, so I did not use it. Get the newest Murmur and try again.” Murmur only takes the exact file it was tested with. The file it downloads from has changed since. Trying again does not help, only a newer Murmur does. Until then you can type requests.
+- “The speech model was replaced at its source since this Murmur was made, so I did not use it. Get the newest Murmur and try again.” Murmur only takes the exact files it was tested with, and they have changed at their source since. Trying again does not help, only a newer Murmur does. Until then you can type requests.
 - “The speech model could not load. Set it up again in Murmur's settings.”
 
 ## Claude, ChatGPT or Gemini is not ready
