@@ -209,21 +209,32 @@ internal sealed class Apps
         {
             return await Task.Run(() =>
             {
-                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-                if (shell.NameSpace(target) is not { } folder) return null;
-                var path = (string)folder.Self.Path;
+                var shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+                if (Ask(shell, "NameSpace", target) is not { } folder || PathOf(folder) is not { } path) return null;
                 var all = new List<(nint Window, string Name, bool Hit)>();
-                dynamic windows = shell.Windows();
-                for (var n = 0; n < (int)windows.Count; n++)
+                var windows = Ask(shell, "Windows")!;
+                for (var n = 0; n < Convert.ToInt32(Ask(windows, "Count")); n++)
                     // A window that is just opening or closing does not answer.
-                    try { dynamic w = windows.Item(n); all.Add(((nint)(long)w.HWND, (string)w.LocationName, path.Equals((string)w.Document.Folder.Self.Path, StringComparison.OrdinalIgnoreCase))); }
-                    catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException) { }
+                    try
+                    {
+                        if (Ask(windows, "Item", n) is { } w && Ask(w, "Document") is { } view && Ask(view, "Folder") is { } shows)
+                            all.Add(((nint)Convert.ToInt64(Ask(w, "HWND")), Ask(w, "LocationName") as string ?? "", path.Equals(PathOf(shows), StringComparison.OrdinalIgnoreCase)));
+                    }
+                    catch (Exception e) when (Unanswered(e)) { }
                 // Each tab is on this list with the same window. The title names the one that shows.
                 return all.Where(w => w.Hit && (all.Count(o => o.Window == w.Window) == 1 || Native.Title(w.Window).Contains(w.Name, StringComparison.OrdinalIgnoreCase))).Select(w => w.Window).ToList();
             }, token).WaitAsync(TimeSpan.FromSeconds(1), token);
         }
-        catch (Exception e) when (e is COMException or TimeoutException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException) { Native.Log("folder windows", e); return null; }
+        catch (Exception e) when (e is TimeoutException || Unanswered(e)) { Native.Log("folder windows", e); return null; }
     }
+
+    private static string? PathOf(object folder) => Ask(folder, "Self") is { } self ? Ask(self, "Path") as string : null;
+
+    /// <summary>A property or method of a COM object by name. The dynamic keyword does the same, but takes more than a second the first time and fails when two threads begin at once.</summary>
+    private static object? Ask(object of, string what, params object[] with) =>
+        of.GetType().InvokeMember(what, System.Reflection.BindingFlags.GetProperty | System.Reflection.BindingFlags.InvokeMethod, null, of, with);
+
+    private static bool Unanswered(Exception e) => e is COMException or System.Reflection.TargetInvocationException or MissingMemberException or InvalidCastException or NotSupportedException;
 
     /// <summary>The main window of a running copy of this program.</summary>
     private static nint? Running(string? exe)

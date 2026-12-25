@@ -97,7 +97,6 @@ internal static partial class SelfCheck
     {
         await FirstLook();
         await ManyFolders();
-        await OtherPlaces();
         Note($"      recording tail, from its constants: {Mic.ShortestTailMs} to {Mic.TailMs} ms, then the last buffer. There is no microphone here");
         if (Environment.GetEnvironmentVariable("MURMUR_CHECK_SPEECH") is { Length: > 0 } wav && SpeechSetup.Ready)
         {
@@ -165,7 +164,9 @@ internal static partial class SelfCheck
             var places = new[] { small, big, empty, small, big, small, big, small, big, "shell:MyComputerFolder", "shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}", "shell:Downloads" };
             foreach (var place in places)
             {
+                var asked = Stopwatch.GetTimestamp();
                 await hands.Open(new FoundApp("x", null, true, new AppEntry("x", "folder", place, null)), CancellationToken.None);
+                if (seen.Count == 0) Note($"      the first folder of all took {Ms(asked, Stopwatch.GetTimestamp()):0} ms to open");
                 var c = Stopwatch.GetTimestamp(); var steps = new List<string>(); var last = ""; var had = false; var mine = place.StartsWith(home);
                 while (Ms(c, Stopwatch.GetTimestamp()) < (mine && place != empty ? 6000 : 2000) && !(had && mine))
                 {
@@ -309,44 +310,6 @@ internal static partial class SelfCheck
             try { dynamic w = shell.Windows().Item(n); if ((nint)(long)w.HWND == window) all.Add(((string)w.LocationURL).Split('/')[^1] + "|" + (string)w.LocationName); }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { all.Add(e.GetType().Name); }
         return all.Count == 0 ? "none" : string.Join(" + ", all);
-    }
-
-    /// <summary>Whether Settings and a browser, which show new pages in the window they have, start with the old page too. Printed, not judged.</summary>
-    private static async Task OtherPlaces()
-    {
-        static string Few(Sight s) => $"{s.Targets.Count} controls, {string.Join("/", s.Targets.Where(t => t.Role is not ("window button" or "menu" or "treeitem" or "tab")).Select(t => Native.Prefix(t.Label, 16)).TakeLast(5))}";
-        async Task Compare(string what, Func<Task> open)
-        {
-            await open();
-            var c = Stopwatch.GetTimestamp();
-            var first = await hands.Look(CancellationToken.None); var ms = Ms(c, Stopwatch.GetTimestamp());
-            await Task.Delay(1500);
-            var late = await hands.Look(CancellationToken.None);
-            Note($"      {what}: {(Few(first) == Few(late) ? "the same as later" : "OTHER THAN LATER")}, {ms:0} ms, \"{Native.Title(Native.GetForegroundWindow())}\" first {Few(first)}; later {Few(late)}");
-        }
-        foreach (var page in new[] { "display", "about", "sound", "display", "about", "sound" })
-            await Compare("Settings " + page, async () => { Apps.Shell("ms-settings:" + page); await Until(() => Front.Current()?.Exe.Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) == true, 4000); });
-        foreach (var p in Process.GetProcessesByName("SystemSettings")) using (p) p.Kill();
-        if (BrowserPath("msedge.exe") is null || Environment.GetEnvironmentVariable("MURMUR_CHECK_PAGE") is not { Length: > 0 } file) return;
-        using var server = new PageServer(file);
-        var profile = Path.Combine(Path.GetTempPath(), "murmur-pages-" + Guid.NewGuid().ToString("N"));
-        using var edge = Process.Start(new ProcessStartInfo(BrowserPath("msedge.exe")!, $"--user-data-dir=\"{profile}\" --no-first-run --no-default-browser-check --start-maximized http://localhost:{server.Port}/?show=notice&run=9") { UseShellExecute = false })!;
-        await Task.Delay(5000); await hands.Look(CancellationToken.None);
-        foreach (var show in new[] { "form", "far", "login", "form", "far", "login" })
-            await Compare("web page " + show, async () =>
-            {
-                // As WinHands.OpenPage, but in this profile: the real one starts with questions.
-                var (was, title) = (Native.GetForegroundWindow(), Native.Title(Native.GetForegroundWindow())); var c = Stopwatch.StartNew(); var (window, text, since) = (was, title, 0L);
-                using (Process.Start(new ProcessStartInfo(BrowserPath("msedge.exe")!, $"--user-data-dir=\"{profile}\" http://localhost:{server.Port}/?show={show}&run=9") { UseShellExecute = false }))
-                    while (c.ElapsedMilliseconds < 3000)
-                    {
-                        await Task.Delay(50); var now = Native.GetForegroundWindow(); var called = Native.Title(now);
-                        if (now != window || called != text) { (window, text, since) = (now, called, c.ElapsedMilliseconds); continue; }
-                        if (now != 0 && (now != was || called != title) && c.ElapsedMilliseconds >= 500 && c.ElapsedMilliseconds - since >= 250) return;
-                    }
-            });
-        try { edge.Kill(true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
-        await Task.Delay(500);
     }
 
     private static bool Loaded(Shot shot) => shot.HasPage;
