@@ -30,7 +30,7 @@ Windows results: `gh api repos/br24563/Murmur/actions/jobs/<job id>/logs`. Resul
 | 2b | Buttons whose name is not known ask | done, pull request 9 | |
 | 3 | Claude quality | done, pull request 2 | |
 | 4 | Inherited Windows code | done, pull request 5 | |
-| 5 | ChatGPT test | in progress, work/codex (pull request 8) | CodexSession.cs, CodexTests.cs, tools/codex-check, codex workflow |
+| 5 | ChatGPT test | done, pull request 8 | |
 | 6 | Speed and first use | in progress, work/speed-first-use | all of src/Murmur.App, ClaudeSession.cs, GeminiSession.cs, Choice.cs, SpeechInstall.cs, Router.cs, WindowsRules.cs, Desktop.cs, tools/quality, check.yml, devices.yml, README.md |
 | 7 | Packaging | last | |
 | - | New speech files | ready, draft pull request 7, WAITS FOR THE OWNER'S YES | SpeechModels.cs |
@@ -45,6 +45,7 @@ Sub-sessions report to the lead session. If the lead changes, the new lead reads
 
 - Workstream 4: talk key never stuck, AltGr, Yes counts only after half a second, whole questions in sight, downloads that go on, damaged model noticed, swapped mouse buttons. Own check "Check keys, microphone and bar" on x64 and ARM64. The microphone code was largely rewritten and never met a real microphone.
 - Workstream 2b: a button or menu item asks unless its whole name is known to be harmless. The lead tried 154 risky names of its own: none got through on buttons and menu items (only Reply and Copy link are free). 124 rules broken on purpose, all noticed.
+- Workstream 5: tools/codex-check asks the real codex.exe 0.179.0, 0.180.0 and 0.181.0-alpha.22 for every tool on Windows (run 51732467213, green three times). With normal settings the tools worked, with Murmur's settings nothing ran. Closed on the way: a second AI, the owner's notify program, a trusted project's MCP server, versions that were never checked. 0.181 is not listed, because it is a test version.
 
 ## Known faults and limits
 - New installs cannot set up speech: the model was replaced at its source on 2026-12-25 04:35 UTC. It is the same model in two files instead of one: 1,234 fingerprint lines equal, compared by workstream 4 and again by the lead. The owner has been asked whether to accept the new fingerprints. Any edit of SpeechModels.cs drops the model cache of the check.
