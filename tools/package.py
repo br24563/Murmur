@@ -1,5 +1,5 @@
 """Makes the zip people download: python tools/package.py <published folder> <x64 or arm64> <zip>
-Adds the readme, notices and licenses, refuses what does not belong in it, and prints what is in it. Uploads nothing."""
+Adds the readme, the troubleshooting page and .NET's license texts, refuses what does not belong in it, and prints what is in it. Uploads nothing."""
 import hashlib, json, os, pathlib, re, shutil, struct, subprocess, sys, time, zipfile
 
 folder, chip, target = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
@@ -13,10 +13,7 @@ def add(source, name):
     shutil.copyfile(source, folder / name)
 
 add(root / "README.md", "README.md")
-add(root / "NOTICES.md", "NOTICES.md")
-if (root / "docs/TROUBLESHOOTING.md").is_file(): add(root / "docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.md")
-for f in (root / "licenses").iterdir(): add(f, f"licenses/{f.name}")
-(folder / "licenses/NOTICES.md").unlink(missing_ok=True)
+add(root / "docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.md")
 
 # Every library in the package is named in NOTICES.md. The texts for .NET change with its version, so they come from .NET itself.
 libraries = json.loads((folder / "Murmur.deps.json").read_text("utf-8"))["libraries"]
@@ -40,7 +37,7 @@ def machine(data):
 
 files = sorted((f for f in folder.rglob("*") if f.is_file()), key=lambda f: f.relative_to(folder).as_posix())
 names = {f.relative_to(folder).as_posix() for f in files}
-for must in ("Murmur.exe", "Murmur.dll", "Murmur.Core.dll", "coreclr.dll", "PresentationFramework.dll", "sherpa-onnx-c-api.dll", "onnxruntime.dll"):
+for must in ("NOTICES.md", *(f"licenses/{f.name}" for f in (root / "licenses").iterdir()), "Murmur.exe", "Murmur.dll", "Murmur.Core.dll", "coreclr.dll", "PresentationFramework.dll", "sherpa-onnx-c-api.dll", "onnxruntime.dll"):
     if must not in names: wrong.append(f"{must} is missing")
 # The folders of the PC that built it, as text and as Windows text.
 places = {p + end for p in (str(root), str(pathlib.Path.home())) for p, end in ((p, os.sep), (p.replace("\\", "/"), "/"))}

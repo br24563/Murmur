@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: [.github/workflows/package.yml, tools/package.py, Directory.Build.*, NOTICES.md, licenses/**, "src/**"]
+    paths: [.github/workflows/package.yml, tools/package.py, tests/startup.ps1, Directory.Build.props, global.json, README.md, NOTICES.md, docs/TROUBLESHOOTING.md, licenses/**, "src/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,15 +64,20 @@ jobs:
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 10
     steps:
-      # Only the zip: no code and no .NET SDK of the build.
+      # Only the zip and the script that tries it: this machine never builds the app.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/startup.ps1
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           name: Murmur-win-${{ matrix.chip }}.zip
           path: got
+          skip-decompress: true
       - name: Unpack it
         shell: pwsh
         run: |
-          Get-ChildItem got -Recurse -File | ForEach-Object { Write-Host "$($_.FullName) $($_.Length)"; Write-Host "SHA-256 $((Get-FileHash $_).Hash.ToLower())" }
+          Get-ChildItem got | ForEach-Object { Write-Host "$($_.Name) $($_.Length) $((Get-FileHash $_).Hash.ToLower())" }
           Expand-Archive got/Murmur-win-${{ matrix.chip }}.zip "$env:RUNNER_TEMP/My apps/Murmur"
       - name: It starts and stays open
         shell: pwsh
@@ -97,3 +102,6 @@ jobs:
           Get-Content out/devices.txt
           if (-not $done) { Write-Host "It did not finish"; $p.Kill($true); exit 1 }
           if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Start with Windows
+        shell: pwsh
+        run: tests/startup.ps1 "$env:RUNNER_TEMP/My apps/Murmur"
